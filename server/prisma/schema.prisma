@@ -920,6 +920,9 @@ model DoctorProfile {
   presences      DoctorPresence[]
   instantRequests InstantRequest[]
   reviews        DoctorReview[]
+  contracts      DoctorContract[]
+  ledgerEntries  DoctorLedgerEntry[]
+  settlements    DoctorSettlement[]
 
   @@unique([registrationNumber, registrationCouncil])
   @@index([status, specialtyId])
@@ -1589,4 +1592,130 @@ model AppReview {
   user User @relation(fields: [userId], references: [id])
 
   @@index([status, createdAt])
+}
+
+// ============================================
+// DOCTOR SETTLEMENT (P13)
+// ============================================
+// Money owed to doctors, worked out per IST calendar month. Rules from the owner (2026-12-01): see
+// consultations.settlement.ts. All amounts are whole paise.
+
+enum DoctorPayModel {
+  COMMISSION // DocNow keeps commissionBps of the full fee; the doctor gets the rest
+  PAYROLL // DocNow keeps every fee; the doctor gets a monthly salary or an hourly rate for time online
+  SUBSCRIPTION // the doctor keeps every fee and pays DocNow a monthly fee for N consults, extra ones at a set rate
+}
+
+enum PayrollBasis {
+  MONTHLY
+  HOURLY
+}
+
+// One row per contract version. A version applies from effectiveFrom (always the start of an IST
+// month, or 1970 for a doctor's first contract, which also covers their earlier unsettled consults)
+// until the next version's. A later edit applies from the next month; editing again before then
+// replaces that pending version.
+model DoctorContract {
+  id                  String          @id @default(uuid())
+  doctorId            String
+  model               DoctorPayModel
+  effectiveFrom       DateTime
+  // When a monthly salary or subscription first runs: the first month is prorated by IST days from here.
+  startsAt            DateTime
+  commissionBps       Int?
+  payrollBasis        PayrollBasis?
+  monthlySalaryPaise  Int?
+  hourlyRatePaise     Int?
+  subscriptionFeePaise Int?
+  includedConsults    Int?
+  extraConsultPaise   Int?
+  createdById         String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  doctor DoctorProfile @relation(fields: [doctorId], references: [id])
+
+  @@unique([doctorId, effectiveFrom])
+}
+
+enum DoctorLedgerKind {
+  CONSULT_EARNING // one per completed (or patient no-show) consultation; payroll doctors get 0
+  NO_SHOW_PENALTY // the doctor never joined
+  PAYROLL // salary or hours for a month, written when the month is closed
+  SUBSCRIPTION_FEE // the month's subscription fee, written when the month is closed
+  SUBSCRIPTION_EXTRA // consults beyond the plan's included ones, written when the month is closed
+  ADJUSTMENT // made by a super admin, with a reason (a waived penalty, a late doctor's refund taken back)
+}
+
+// Append-only. amountPaise is signed: positive is owed to the doctor. Each row belongs to one month
+// (periodStart): the month of its event, or the first month not yet closed when that month already is,
+// so a closed month never changes. `key` makes every automatic write happen once.
+model DoctorLedgerEntry {
+  id             String           @id @default(uuid())
+  key            String           @unique
+  doctorId       String
+  kind           DoctorLedgerKind
+  periodStart    DateTime
+  eventAt        DateTime
+  amountPaise    Int
+  consultationId String?
+  contractId     String?
+  // Consult earnings: the full fee, DocNow's promo discount, the card part, the gateway charge on it,
+  // and what DocNow keeps after paying the doctor, the discount and the charge (can be negative).
+  feePaise       Int?
+  discountPaise  Int?
+  cardPaise      Int?
+  gatewayPaise   Int?
+  docnowPaise    Int?
+  // Penalties: their number within the IST month of the missed consult, and whether it crossed the removal line.
+  penaltyNumber  Int?
+  removalFlag    Boolean          @default(false)
+  // Payroll: seconds online counted. Subscription: consults counted and included.
+  quantity       Int?
+  note           String?
+  createdById    String?
+  createdAt      DateTime         @default(now())
+
+  doctor DoctorProfile @relation(fields: [doctorId], references: [id])
+
+  @@index([doctorId, periodStart])
+  @@index([kind, removalFlag])
+  @@index([consultationId])
+}
+
+enum SettlementStatus {
+  CLOSED // totals locked; waiting for the bank transfer
+  PAID // a super admin recorded the transfer
+}
+
+// A closed month for one doctor. Its totals are a snapshot of the month's ledger rows plus what the
+// last month carried in. A negative total pays nothing and carries into the next month.
+model DoctorSettlement {
+  id                String           @id @default(uuid())
+  doctorId          String
+  periodStart       DateTime
+  periodEnd         DateTime
+  status            SettlementStatus @default(CLOSED)
+  contractSnapshot  Json
+  consultCount      Int
+  earningsPaise     Int
+  penaltiesPaise    Int
+  payrollPaise      Int
+  subscriptionPaise Int
+  adjustmentsPaise  Int
+  carryInPaise      Int
+  totalPaise        Int
+  payablePaise      Int
+  carryOutPaise     Int
+  closedById        String?
+  closedAt          DateTime         @default(now())
+  paidAt            DateTime?
+  paidReference     String?
+  paidById          String?
+  paidMarkedAt      DateTime?
+
+  doctor DoctorProfile @relation(fields: [doctorId], references: [id])
+
+  @@unique([doctorId, periodStart])
+  @@index([periodStart, status])
 }

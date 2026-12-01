@@ -29,6 +29,8 @@ import { doctorListQuery, listDoctorConsultations } from './doctors.consultation
 import { policyRoutes } from './consultations.policy.routes';
 import { reviewRoutes } from './consultations.review.routes';
 import { instantAdminRoutes } from './consultations.instantAdmin.routes';
+import { settlementAdminRoutes } from './consultations.settlement.routes';
+import { monthKey, myMonth } from './consultations.settlement';
 import { doctorJoin, endConsultation } from './consultations.room';
 import { chatReadSchema, chatSendSchema, doctorChat } from './consultations.chat';
 import { kickConsultPushes } from './consultations.push';
@@ -282,6 +284,15 @@ doctorRoutes.get('/me/reviews', ...mine, async (req: AuthRequest, res: Response)
     } catch (e) { fail(res, e, 'my reviews'); }
 });
 
+// P13: the doctor's own month (rows, totals, paid or not). Default: the current IST month.
+doctorRoutes.get('/me/earnings', ...mine, async (req: AuthRequest, res: Response) => {
+    const m = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional().safeParse(req.query.month);
+    if (!m.success) return res.status(400).json({ error: 'Month must be YYYY-MM' });
+    try {
+        res.json(await myMonth(await myDoctorId(req), m.data ?? monthKey(new Date())));
+    } catch (e) { fail(res, e, 'earnings'); }
+});
+
 // "Patients": people this doctor has seen or is booked to see, and their own visits with each.
 doctorRoutes.get('/me/patients', ...mine, async (req: AuthRequest, res: Response) => {
     try {
@@ -511,6 +522,7 @@ export const consultAdminRoutes = Router();
 consultAdminRoutes.use('/policy', policyRoutes);
 consultAdminRoutes.use(reviewRoutes);
 consultAdminRoutes.use('/instant', instantAdminRoutes);
+consultAdminRoutes.use('/settlement', settlementAdminRoutes);
 const admin = [authMiddleware, requireSuperAdmin] as const;
 
 consultAdminRoutes.get('/doctors', ...admin, async (req: AuthRequest, res: Response) => {
