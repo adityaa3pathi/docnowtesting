@@ -13,6 +13,7 @@ import { MAX_REFUND_ATTEMPTS, markRefundFailed, markRefundProcessed, runRefund }
 import { OPEN_PAYMENT_STATUSES } from '../modules/consultations/consultations.types';
 import { expireHold } from '../modules/consultations/consultations.transitions';
 import { logAlert, logger } from '../utils/logger';
+import { syncDoctorLedger } from '../modules/consultations/consultations.settlement';
 
 export const LIMITS = {
     batch: 50,
@@ -163,6 +164,12 @@ export function startConsultReconciler() {
             await runConsultCycle();
         } catch (err) {
             logAlert('consult_reconciler_cycle_failed', { error: err });
+        }
+        // P13: doctor earnings and no-show penalties for consults that finished since the last run.
+        try {
+            await syncDoctorLedger();
+        } catch (err) {
+            logAlert('consult_settlement_sync_failed', { error: err });
         } finally {
             if (locked) {
                 try { await redis!.del(lockKey); } catch { /* the lock expires on its own */ }
