@@ -284,7 +284,6 @@ doctorRoutes.get('/me/reviews', ...mine, async (req: AuthRequest, res: Response)
     } catch (e) { fail(res, e, 'my reviews'); }
 });
 
-// "Patients": people this doctor has seen or is booked to see, and their own visits with each.
 // P13: the doctor's own month (rows, totals, paid or not). Default: the current IST month.
 doctorRoutes.get('/me/earnings', ...mine, async (req: AuthRequest, res: Response) => {
     const m = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional().safeParse(req.query.month);
@@ -294,6 +293,7 @@ doctorRoutes.get('/me/earnings', ...mine, async (req: AuthRequest, res: Response
     } catch (e) { fail(res, e, 'earnings'); }
 });
 
+// "Patients": people this doctor has seen or is booked to see, and their own visits with each.
 doctorRoutes.get('/me/patients', ...mine, async (req: AuthRequest, res: Response) => {
     try {
         const parse = patientListQuery.safeParse(req.query);

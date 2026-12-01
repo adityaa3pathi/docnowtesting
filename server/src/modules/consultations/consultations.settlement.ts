@@ -127,6 +127,13 @@ export function gatewayCharge(cardPaise: number, s: Pick<SettlementSettings, 'ga
 
 type ContractTerms = Pick<DoctorContract, 'model' | 'commissionBps'>;
 
+/** The doctor's part of one consult's full fee under a contract. */
+export function doctorShare(feePaise: number, gatewayPaise: number, contract: ContractTerms): number {
+    if (contract.model === 'COMMISSION') return feePaise - feeFromBps(feePaise, contract.commissionBps ?? 0);
+    if (contract.model === 'PAYROLL') return 0;
+    return feePaise - gatewayPaise;
+}
+
 /** The doctor's and DocNow's parts of one consult. `docnowPaise` can be negative (a big promo). */
 export function consultSplit(
     c: { feePaise: number; discountPaise: number; cardPaise: number },
@@ -134,10 +141,7 @@ export function consultSplit(
     s: Pick<SettlementSettings, 'gatewayFeeBps' | 'gatewayGstBps'>,
 ) {
     const gatewayPaise = gatewayCharge(c.cardPaise, s);
-    let doctorPaise: number;
-    if (contract.model === 'COMMISSION') doctorPaise = c.feePaise - feeFromBps(c.feePaise, contract.commissionBps ?? 0);
-    else if (contract.model === 'PAYROLL') doctorPaise = 0;
-    else doctorPaise = c.feePaise - gatewayPaise;
+    const doctorPaise = doctorShare(c.feePaise, gatewayPaise, contract);
     const collected = c.feePaise - c.discountPaise;
     return { gatewayPaise, doctorPaise, docnowPaise: collected - gatewayPaise - doctorPaise };
 }
@@ -186,18 +190,7 @@ export async function setContract(doctorId: string, input: unknown, adminId: str
     const now = deps.now ?? new Date();
     const parsed = contractInputSchema.safeParse(input);
     if (!parsed.success) throw new DoctorError(400, parsed.error.issues[0]?.message ?? 'Invalid contract');
-    const terms = parsed.data;
-    const data = {
-        model: terms.model,
-        commissionBps: terms.model === 'COMMISSION' ? terms.commissionBps : null,
-        payrollBasis: terms.model === 'PAYROLL' ? terms.payrollBasis : null,
-        monthlySalaryPaise: terms.model === 'PAYROLL' && terms.payrollBasis === 'MONTHLY' ? terms.monthlySalaryPaise : null,
-        hourlyRatePaise: terms.model === 'PAYROLL' && terms.payrollBasis === 'HOURLY' ? terms.hourlyRatePaise : null,
-        subscriptionFeePaise: terms.model === 'SUBSCRIPTION' ? terms.subscriptionFeePaise : null,
-        includedConsults: terms.model === 'SUBSCRIPTION' ? terms.includedConsults : null,
-        extraConsultPaise: terms.model === 'SUBSCRIPTION' ? terms.extraConsultPaise : null,
-        createdById: adminId,
-    };
+    const data = { ...contractData(parsed.data), createdById: adminId };
     return db.$transaction(async (tx) => {
         const doctor = await tx.doctorProfile.findUnique({ where: { id: doctorId }, select: { id: true } });
         if (!doctor) throw new DoctorError(404, 'Doctor not found');
@@ -210,6 +203,58 @@ export async function setContract(doctorId: string, input: unknown, adminId: str
             update: { ...data, startsAt },
             create: { ...data, doctorId, effectiveFrom, startsAt },
         });
+    });
+}
+
+function contractData(terms: ContractInput) {
+    return {
+        model: terms.model,
+        commissionBps: terms.model === 'COMMISSION' ? terms.commissionBps : null,
+        payrollBasis: terms.model === 'PAYROLL' ? terms.payrollBasis : null,
+        monthlySalaryPaise: terms.model === 'PAYROLL' && terms.payrollBasis === 'MONTHLY' ? terms.monthlySalaryPaise : null,
+        hourlyRatePaise: terms.model === 'PAYROLL' && terms.payrollBasis === 'HOURLY' ? terms.hourlyRatePaise : null,
+        subscriptionFeePaise: terms.model === 'SUBSCRIPTION' ? terms.subscriptionFeePaise : null,
+        includedConsults: terms.model === 'SUBSCRIPTION' ? terms.includedConsults : null,
+        extraConsultPaise: terms.model === 'SUBSCRIPTION' ? terms.extraConsultPaise : null,
+    };
+}
+
+/**
+ * Fixes a mistake in the contract in force (a typo), as if it had been right from the start. Only
+ * while none of its months is closed. Earnings already written under it are re-priced with ADJUSTMENT
+ * rows for the difference (the ledger is append-only); month-end rows are only written at close, so
+ * they use the corrected terms anyway. A real change of terms is setContract: from the next month.
+ */
+export async function correctContract(doctorId: string, input: unknown, adminId: string, deps: { db?: Db; now?: Date } = {}) {
+    const db = deps.db ?? prisma;
+    const now = deps.now ?? new Date();
+    const parsed = contractInputSchema.safeParse(input);
+    if (!parsed.success) throw new DoctorError(400, parsed.error.issues[0]?.message ?? 'Invalid contract');
+    const data = contractData(parsed.data);
+    return db.$transaction(async (tx) => {
+        await lockDoctor(tx, doctorId);
+        const current = contractForMonth(await tx.doctorContract.findMany({ where: { doctorId } }), monthStart(now));
+        if (!current) throw new DoctorError(409, 'This doctor has no contract in force yet');
+        const closed = await tx.doctorSettlement.findFirst({ where: { doctorId, periodEnd: { gt: current.effectiveFrom } }, select: { periodStart: true } });
+        if (closed) throw new DoctorError(409, `${monthKey(closed.periodStart)} is already closed under this contract: change the terms from next month instead`);
+        const before = contractView(current);
+        const updated = await tx.doctorContract.update({ where: { id: current.id }, data: { ...data, createdById: adminId } });
+        const earned = await tx.doctorLedgerEntry.findMany({ where: { doctorId, kind: 'CONSULT_EARNING', contractId: current.id } });
+        let repriced = 0;
+        for (const e of earned) {
+            const prior = await tx.doctorLedgerEntry.aggregate({ where: { kind: 'ADJUSTMENT', key: { startsWith: `reprice:${e.id}:` } }, _sum: { amountPaise: true } });
+            const have = e.amountPaise + (prior._sum.amountPaise ?? 0);
+            const target = doctorShare(e.feePaise ?? 0, e.gatewayPaise ?? 0, updated);
+            if (target === have) continue;
+            await tx.doctorLedgerEntry.create({
+                data: {
+                    key: `reprice:${e.id}:${updated.updatedAt.getTime()}`, doctorId, kind: 'ADJUSTMENT', periodStart: e.periodStart, eventAt: e.eventAt,
+                    amountPaise: target - have, consultationId: e.consultationId, contractId: current.id, note: 'Contract corrected', createdById: adminId,
+                },
+            });
+            repriced++;
+        }
+        return { contract: updated, before, repriced };
     });
 }
 
@@ -243,7 +288,10 @@ async function earningCandidates(db: Db, doctorId: string | undefined, limit: nu
         LIMIT ${limit}`;
 }
 
-/** Penalty rows not yet written: the doctor never joined and the booking was settled as their no-show. */
+/**
+ * Penalty rows not yet written: the doctor never joined and the booking was settled as their no-show.
+ * Like earnings, only once the doctor has a contract (the first one covers their earlier no-shows).
+ */
 async function penaltyCandidates(db: Db, doctorId: string | undefined, limit: number) {
     const doctorFilter = doctorId ? Prisma.sql`AND c."doctorId" = ${doctorId}` : Prisma.empty;
     return db.$queryRaw<{ id: string }[]>`
@@ -252,6 +300,7 @@ async function penaltyCandidates(db: Db, doctorId: string | undefined, limit: nu
           AND (c.status::text = 'NO_SHOW_DOCTOR'
                OR EXISTS (SELECT 1 FROM "ConsultationRefund" r WHERE r."consultationId" = c.id AND r.reason = 'DOCTOR_NO_SHOW'))
           ${doctorFilter}
+          AND EXISTS (SELECT 1 FROM "DoctorContract" k WHERE k."doctorId" = c."doctorId")
           AND NOT EXISTS (SELECT 1 FROM "DoctorLedgerEntry" e WHERE e.key = 'penalty:' || c.id)
         ORDER BY c."startsAt", c.id
         LIMIT ${limit}`;
@@ -323,6 +372,8 @@ async function writePenalty(db: Db, consultationId: string, s: SettlementSetting
 }
 
 const SYNC_BATCH = 200;
+/** A guard, not a limit anyone should reach: 200 x 500 rows in one run. */
+const MAX_SYNC_ROUNDS = 500;
 
 /**
  * Writes the ledger rows for consults that have finished since the last run: earnings and no-show
@@ -333,20 +384,23 @@ export async function syncDoctorLedger(deps: { db?: Db; doctorId?: string } = {}
     const s = await settlementSettings(db);
     let earnings = 0;
     let penalties = 0;
+    let rounds = 0;
     // Batches until nothing is left, so closing a month never misses a row it should hold.
     for (;;) {
         const rows = await earningCandidates(db, deps.doctorId, SYNC_BATCH);
         let wrote = 0;
         for (const r of rows) if (await writeEarning(db, r.id, s)) wrote++;
         earnings += wrote;
-        if (rows.length < SYNC_BATCH || wrote === 0) break;
+        // A full batch can be all rows another sync just wrote; ask again rather than stop early.
+        if (rows.length < SYNC_BATCH || ++rounds > MAX_SYNC_ROUNDS) break;
     }
+    rounds = 0;
     for (;;) {
         const rows = await penaltyCandidates(db, deps.doctorId, SYNC_BATCH);
         let wrote = 0;
         for (const r of rows) if (await writePenalty(db, r.id, s)) wrote++;
         penalties += wrote;
-        if (rows.length < SYNC_BATCH || wrote === 0) break;
+        if (rows.length < SYNC_BATCH || ++rounds > MAX_SYNC_ROUNDS) break;
     }
     return { earnings, penalties };
 }
@@ -389,8 +443,10 @@ export async function addAdjustment(doctorId: string, input: unknown, adminId: s
             });
         });
     } catch (e) {
-        if (isUniqueClash(e)) return db.doctorLedgerEntry.findUniqueOrThrow({ where: { key } });
-        throw e;
+        if (!isUniqueClash(e)) throw e;
+        const existing = await db.doctorLedgerEntry.findUniqueOrThrow({ where: { key } });
+        if (existing.doctorId !== doctorId || existing.amountPaise !== a.amountPaise) throw new DoctorError(409, 'This request was already used for a different adjustment');
+        return existing;
     }
 }
 
@@ -432,8 +488,10 @@ async function monthEndRows(tx: Tx, doctorId: string, periodStart: Date, contrac
         const fee = Math.floor(((contract.subscriptionFeePaise ?? 0) * cover.days) / cover.of);
         const included = Math.floor(((contract.includedConsults ?? 0) * cover.days) / cover.of);
         const subContracts = await tx.doctorContract.findMany({ where: { doctorId, model: 'SUBSCRIPTION' }, select: { id: true } });
-        const used = await tx.doctorLedgerEntry.count({
-            where: { doctorId, periodStart, kind: 'CONSULT_EARNING', contractId: { in: subContracts.map((k) => k.id) } },
+        // Only consults since the subscription started count against it. Earlier ones the first
+        // contract covers are the doctor's, with no fee and no extras: they never agreed a plan then.
+        const used = cover.days === 0 ? 0 : await tx.doctorLedgerEntry.count({
+            where: { doctorId, periodStart, kind: 'CONSULT_EARNING', contractId: { in: subContracts.map((k) => k.id) }, eventAt: { gte: contract.startsAt } },
         });
         const extra = Math.max(0, used - included);
         const rows: PlannedRow[] = [];
@@ -496,7 +554,7 @@ export async function monthStatement(doctorId: string, month: string, deps: { db
     const entries = await db.doctorLedgerEntry.findMany({ where: { doctorId, periodStart }, orderBy: [{ eventAt: 'asc' }, { createdAt: 'asc' }] });
     const settlement = await db.doctorSettlement.findUnique({ where: { doctorId_periodStart: { doctorId, periodStart } } });
     if (settlement) {
-        return { doctor, month, periodStart, periodEnd, status: settlement.status, closable: false, settlement, contract: settlement.contractSnapshot, totals: null, entries, planned: [] as PlannedRow[] };
+        return { doctor, month, periodStart, periodEnd, status: settlement.status, closable: false, earlierMonthOpen: false, settlement, contract: settlement.contractSnapshot, totals: null, entries, planned: [] as PlannedRow[] };
     }
 
     return db.$transaction(async (tx) => {
@@ -504,8 +562,15 @@ export async function monthStatement(doctorId: string, month: string, deps: { db
         const contract = contractForMonth(contracts, periodStart);
         const planned = contract ? await monthEndRows(tx, doctorId, periodStart, contract, now) : [];
         const prev = await tx.doctorSettlement.findFirst({ where: { doctorId, periodStart: { lt: periodStart } }, orderBy: { periodStart: 'desc' } });
-        const totals = totalsFor([...entries, ...planned], prev?.carryOutPaise ?? 0);
+        // The carry belongs to the month right after the last closed one. Later open months show none
+        // yet (the month before them may still change it), so a debt is never shown twice.
+        const carriesIn = !!prev && nextMonth(prev.periodStart).getTime() === periodStart.getTime();
+        const totals = totalsFor([...entries, ...planned], carriesIn ? prev.carryOutPaise : 0);
         return {
+            earlierMonthOpen: !!(await tx.doctorLedgerEntry.findFirst({
+                where: { doctorId, periodStart: { lt: periodStart, ...(prev ? { gt: prev.periodStart } : {}) } },
+                select: { id: true },
+            })) || (!!prev && !carriesIn),
             doctor, month, periodStart, periodEnd,
             status: 'OPEN' as const,
             closable: now >= periodEnd && !!contract,
@@ -533,7 +598,7 @@ export async function closeMonth(doctorId: string, month: string, adminId: strin
         if (!doctor) throw new DoctorError(404, 'Doctor not found');
         await lockDoctor(tx, doctorId);
         const existing = await tx.doctorSettlement.findUnique({ where: { doctorId_periodStart: { doctorId, periodStart } } });
-        if (existing) return existing;
+        if (existing) return { settlement: existing, created: false };
         const first = await firstOpenMonth(tx, doctorId);
         if (!first) throw new DoctorError(409, 'Nothing to settle for this doctor yet');
         if (periodStart.getTime() !== first.getTime()) throw new DoctorError(409, `Close ${monthKey(first)} first: months close in order`);
@@ -549,7 +614,7 @@ export async function closeMonth(doctorId: string, month: string, adminId: strin
         const prev = await tx.doctorSettlement.findFirst({ where: { doctorId, periodStart: { lt: periodStart } }, orderBy: { periodStart: 'desc' } });
         const totals = totalsFor(entries, prev?.carryOutPaise ?? 0);
         const nothingDue = totals.payablePaise === 0;
-        return tx.doctorSettlement.create({
+        const settlement = await tx.doctorSettlement.create({
             data: {
                 doctorId, periodStart, periodEnd, contractSnapshot: contractView(contract) as unknown as Prisma.InputJsonValue,
                 ...totals, closedById: adminId, closedAt: now,
@@ -557,6 +622,7 @@ export async function closeMonth(doctorId: string, month: string, adminId: strin
                 ...(nothingDue ? { status: 'PAID' as const, paidAt: now, paidReference: 'NOTHING_DUE', paidById: adminId, paidMarkedAt: now } : {}),
             },
         });
+        return { settlement, created: true };
     });
 }
 
@@ -573,7 +639,8 @@ export async function markMonthPaid(doctorId: string, month: string, input: unkn
     const parsed = markPaidSchema.safeParse(input);
     if (!parsed.success) throw new DoctorError(400, parsed.error.issues[0]?.message ?? 'Invalid payment details');
     const paidAt = new Date(Date.parse(`${parsed.data.paidOn}T00:00:00Z`) - IST_MS);
-    if (Number.isNaN(paidAt.getTime()) || paidAt.getTime() > now.getTime()) throw new DoctorError(400, 'The payment date cannot be in the future');
+    if (Number.isNaN(paidAt.getTime()) || new Date(paidAt.getTime() + IST_MS).toISOString().slice(0, 10) !== parsed.data.paidOn) throw new DoctorError(400, 'Enter a real date');
+    if (paidAt.getTime() > now.getTime()) throw new DoctorError(400, 'The payment date cannot be in the future');
     const s = await db.doctorSettlement.findUnique({ where: { doctorId_periodStart: { doctorId, periodStart } } });
     if (!s) throw new DoctorError(409, 'Close the month before marking it paid');
     if (paidAt < s.periodEnd) throw new DoctorError(400, 'The payment date is before the month ended');

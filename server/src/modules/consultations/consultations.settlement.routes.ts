@@ -12,7 +12,7 @@ import { rateLimiter } from '../../middleware/rateLimiter';
 import { getClientIP } from '../../utils/adminHelpers';
 import { sendConsultError } from './consultations.http';
 import {
-    addAdjustment, closeMonth, listContracts, markMonthPaid, monthKey, monthOverview, monthStatement,
+    addAdjustment, closeMonth, correctContract, listContracts, markMonthPaid, monthKey, monthOverview, monthStatement,
     saveSettlementSettings, setContract, settlementSettings,
 } from './consultations.settlement';
 
@@ -60,7 +60,7 @@ settlementAdminRoutes.put('/settings', ...admin, rateLimiter(20, 3600, 'consult_
     } catch (e) { fail(res, e); }
 });
 
-/** Month overview for every doctor with a contract or rows that month. Default: last month. */
+/** Month overview for every doctor with a contract or rows that month. */
 settlementAdminRoutes.get('/months/:month', ...admin, async (req: AuthRequest, res: Response) => {
     const m = month.safeParse(req.params.month);
     if (!m.success) return res.status(400).json({ error: 'Month must be YYYY-MM' });
@@ -80,6 +80,17 @@ settlementAdminRoutes.put('/doctors/:doctorId/contract', ...admin, rateLimiter(6
         const saved = await setContract(p.doctorId, req.body, req.adminId!);
         await audit(req, 'DOCTOR_CONTRACT_SET', 'DoctorProfile', p.doctorId, { ...req.body, effectiveFrom: saved.effectiveFrom });
         res.json(saved);
+    } catch (e) { fail(res, e); }
+});
+
+/** Fixes a typo in the contract in force while none of its months is closed; re-prices its earnings. */
+settlementAdminRoutes.put('/doctors/:doctorId/contract/current', ...admin, rateLimiter(30, 3600, 'consult_settlement_contract_fix'), async (req: AuthRequest, res: Response) => {
+    const p = params(req, res);
+    if (!p) return;
+    try {
+        const r = await correctContract(p.doctorId, req.body, req.adminId!);
+        await audit(req, 'DOCTOR_CONTRACT_CORRECT', 'DoctorProfile', p.doctorId, { ...req.body, contractId: r.contract.id, repriced: r.repriced }, r.before);
+        res.json(r);
     } catch (e) { fail(res, e); }
 });
 
@@ -103,8 +114,9 @@ settlementAdminRoutes.post('/doctors/:doctorId/months/:month/close', ...admin, r
     const p = params(req, res, true);
     if (!p) return;
     try {
-        const s = await closeMonth(p.doctorId, p.month, req.adminId!);
-        await audit(req, 'DOCTOR_MONTH_CLOSE', 'DoctorProfile', p.doctorId, { month: p.month, settlementId: s.id, payablePaise: s.payablePaise, carryOutPaise: s.carryOutPaise });
+        const { settlement: s, created } = await closeMonth(p.doctorId, p.month, req.adminId!);
+        // A repeated close returns the same row and is not a second close.
+        if (created) await audit(req, 'DOCTOR_MONTH_CLOSE', 'DoctorProfile', p.doctorId, { month: p.month, settlementId: s.id, payablePaise: s.payablePaise, carryOutPaise: s.carryOutPaise });
         res.json(s);
     } catch (e) { fail(res, e); }
 });
