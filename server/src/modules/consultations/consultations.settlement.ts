@@ -414,6 +414,7 @@ export const adjustmentSchema = z.object({
     requestId: z.string().uuid(),
 });
 
+/** `created` is false when this requestId was already used: the same row comes back and nothing is written. */
 export async function addAdjustment(doctorId: string, input: unknown, adminId: string, deps: { db?: Db; now?: Date } = {}) {
     const db = deps.db ?? prisma;
     const now = deps.now ?? new Date();
@@ -429,24 +430,25 @@ export async function addAdjustment(doctorId: string, input: unknown, adminId: s
             const existing = await tx.doctorLedgerEntry.findUnique({ where: { key } });
             if (existing) {
                 if (existing.doctorId !== doctorId || existing.amountPaise !== a.amountPaise) throw new DoctorError(409, 'This request was already used for a different adjustment');
-                return existing;
+                return { entry: existing, created: false };
             }
             if (a.consultationId) {
                 const c = await tx.consultation.findUnique({ where: { id: a.consultationId }, select: { doctorId: true } });
                 if (!c || c.doctorId !== doctorId) throw new DoctorError(400, 'That consultation is not this doctor\'s');
             }
-            return tx.doctorLedgerEntry.create({
+            const entry = await tx.doctorLedgerEntry.create({
                 data: {
                     key, doctorId, kind: 'ADJUSTMENT', eventAt: now, periodStart: await openMonthFor(tx, doctorId, now),
                     amountPaise: a.amountPaise, consultationId: a.consultationId ?? null, note: a.reason, createdById: adminId,
                 },
             });
+            return { entry, created: true };
         });
     } catch (e) {
         if (!isUniqueClash(e)) throw e;
         const existing = await db.doctorLedgerEntry.findUniqueOrThrow({ where: { key } });
         if (existing.doctorId !== doctorId || existing.amountPaise !== a.amountPaise) throw new DoctorError(409, 'This request was already used for a different adjustment');
-        return existing;
+        return { entry: existing, created: false };
     }
 }
 

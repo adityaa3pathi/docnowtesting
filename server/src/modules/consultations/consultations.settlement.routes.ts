@@ -104,8 +104,9 @@ settlementAdminRoutes.post('/doctors/:doctorId/adjustments', ...admin, rateLimit
     const p = params(req, res);
     if (!p) return;
     try {
-        const row = await addAdjustment(p.doctorId, req.body, req.adminId!);
-        await audit(req, 'DOCTOR_LEDGER_ADJUSTMENT', 'DoctorProfile', p.doctorId, { entryId: row.id, amountPaise: row.amountPaise, reason: row.note });
+        const { entry: row, created } = await addAdjustment(p.doctorId, req.body, req.adminId!);
+        // A repeated request (double click, retry) returns the same row and is not a second adjustment.
+        if (created) await audit(req, 'DOCTOR_LEDGER_ADJUSTMENT', 'DoctorProfile', p.doctorId, { entryId: row.id, amountPaise: row.amountPaise, reason: row.note });
         res.json(row);
     } catch (e) { fail(res, e); }
 });

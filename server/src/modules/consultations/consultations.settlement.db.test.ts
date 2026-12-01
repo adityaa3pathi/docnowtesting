@@ -289,7 +289,7 @@ describeDb('doctor settlement ledger (real Postgres)', () => {
         await consult(d.profile.id, { startsAt: ist('2026-11-05T10:00:00'), status: 'COMPLETED' });
         const adjNow = ist('2026-11-30T23:59:00'); // a November adjustment, sent as the month closes
         const requestId = randomUUID();
-        const [{ settlement: s }, adj] = await Promise.all([
+        const [{ settlement: s }, { entry: adj }] = await Promise.all([
             st.closeMonth(d.profile.id, '2026-11', admin.id, { db: db(), now: NOV_DONE }),
             st.addAdjustment(d.profile.id, { amountPaise: -5_000, reason: 'Late, share taken back', requestId }, admin.id, { db: db(), now: adjNow }),
         ]);
@@ -298,7 +298,7 @@ describeDb('doctor settlement ledger (real Postgres)', () => {
         if (!inNov) expect(adj.periodStart).toEqual(st.parseMonth('2026-12'));
         // A repeat of the same request writes nothing new.
         const again = await st.addAdjustment(d.profile.id, { amountPaise: -5_000, reason: 'Late, share taken back', requestId }, admin.id, { db: db(), now: adjNow });
-        expect(again.id).toBe(adj.id);
+        expect([again.entry.id, again.created]).toEqual([adj.id, false]);
         expect(await testDb.doctorLedgerEntry.count({ where: { kind: 'ADJUSTMENT' } })).toBe(1);
     });
 
@@ -430,6 +430,13 @@ describeDb('doctor settlement ledger (real Postgres)', () => {
         expect(actions).toEqual(['DOCTOR_CONTRACT_SET', 'DOCTOR_MONTH_CLOSE', 'DOCTOR_MONTH_PAID']);
         const bad = await call(adminApp, 'PUT', `/admin/consult/settlement/doctors/${d.profile.id}/contract`, admin, { model: 'COMMISSION', commissionBps: 20_000 });
         expect(bad.status).toBe(400);
+
+        // A double-clicked adjustment: one ledger row, one audit row, the same answer twice.
+        const adj = { amountPaise: -1_000, reason: 'Share taken back', requestId: randomUUID() };
+        const [a1, a2] = await Promise.all([1, 2].map(() => call(adminApp, 'POST', `/admin/consult/settlement/doctors/${d.profile.id}/adjustments`, admin, adj)));
+        expect([a1.status, a2.status]).toEqual([200, 200]);
+        expect(a1.body.id).toBe(a2.body.id);
+        expect(await testDb.adminAuditLog.count({ where: { targetId: d.profile.id, action: 'DOCTOR_LEDGER_ADJUSTMENT' } })).toBe(1);
     });
 
     it('a doctor sees only their own month, without DocNow\'s margin; others are refused', async () => {

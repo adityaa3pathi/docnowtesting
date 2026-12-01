@@ -94,7 +94,7 @@ export function PayoutsOverview({ initialMonth }: { initialMonth?: string }) {
             {d && (
                 <>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <Stat label="Awaiting transfer" value={`${money(awaiting.reduce((s, r) => s + r.payablePaise, 0))} · ${awaiting.length}`} tone={awaiting.length ? 'warn' : undefined} />
+                        <Stat label={`Awaiting transfer (${awaiting.length} ${awaiting.length === 1 ? 'doctor' : 'doctors'})`} value={money(awaiting.reduce((s, r) => s + r.payablePaise, 0))} tone={awaiting.length ? 'warn' : undefined} />
                         <Stat label="Still open" value={String(count('OPEN'))} />
                         <Stat label="Flagged for removal" value={String(flagged)} tone={flagged ? 'bad' : undefined} />
                     </div>
