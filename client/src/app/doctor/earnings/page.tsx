@@ -84,7 +84,7 @@ export default function DoctorEarningsPage() {
                     </Card>
 
                     <Notice tone="muted">
-                        No-show penalties apply when you never join a booked consult: the first two in a month, then a higher amount from the third. Questions about a row? Contact DocNow support.
+                        A no-show penalty applies when you never join a booked consult (joining late is not penalised), and it is higher after the first few in a month. Questions about a row? Contact DocNow support.
                     </Notice>
                 </>
             )}

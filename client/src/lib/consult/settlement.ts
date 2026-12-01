@@ -53,6 +53,8 @@ export interface LedgerRow {
     penaltyNumber: number | null;
     quantity: number | null;
     note: string | null;
+    /** The pay model of the contract that priced this row (it can differ from the month's). */
+    model?: PayModel | null;
 }
 
 export interface AdminLedgerRow extends LedgerRow {
@@ -107,6 +109,8 @@ export interface AdminMonthStatement {
     closable: boolean;
     earlierMonthOpen: boolean;
     firstOpenMonth: string | null;
+    /** Before the doctor's first month with anything to settle: nothing to close here. */
+    beforeStart: boolean;
     settlement: AdminSettlement | null;
     contract: ContractTerms | null;
     /** Null for a closed month: its totals are on `settlement`. */
@@ -127,7 +131,8 @@ export interface PayoutRow {
     payablePaise: number;
     carryOutPaise: number;
     removalFlag: boolean;
-    noShowCount: number;
+    /** No-show penalty rows in this month's statement. */
+    penaltyCount: number;
     closable: boolean;
     earlierMonthOpen: boolean;
     firstOpenMonth: string | null;
@@ -162,11 +167,13 @@ export const NOTHING_DUE = 'NOTHING_DUE';
 
 // ── Money ───────────────────────────────────────────────
 
-const rupees = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const wholeRupees = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
+const rupeesAndPaise = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** ₹ with Indian digit grouping; a negative amount gets a real minus sign in front of the ₹. */
+/** ₹ with Indian digit grouping, paise as two digits when there are any; a negative amount gets a real minus sign. */
 export function money(paise: number): string {
-    const text = `₹${rupees.format(Math.abs(paise) / 100)}`;
+    const abs = Math.abs(paise);
+    const text = `₹${(abs % 100 ? rupeesAndPaise : wholeRupees).format(abs / 100)}`;
     return paise < 0 ? `−${text}` : text;
 }
 
@@ -255,10 +262,17 @@ export function hoursText(seconds: number): string {
     return m ? `${h} h ${m} min` : `${h} h`;
 }
 
-type RowLike = Pick<LedgerRow, 'kind' | 'amountPaise' | 'feePaise' | 'gatewayPaise' | 'penaltyNumber' | 'quantity' | 'note'>;
+type RowLike = Pick<LedgerRow, 'kind' | 'amountPaise' | 'feePaise' | 'gatewayPaise' | 'penaltyNumber' | 'quantity' | 'note'> & { model?: PayModel | null };
 
-/** A plain label and an optional detail line for one row. `model` is the month's contract model. */
-export function rowLabel(r: RowLike, model?: PayModel | null): { label: string; detail?: string } {
+/** Rows written when a month closes: they belong to the month, not to a day in it. */
+export const isMonthEndRow = (kind: LedgerKind) => kind === 'PAYROLL' || kind === 'SUBSCRIPTION_FEE' || kind === 'SUBSCRIPTION_EXTRA';
+
+/**
+ * A plain label and an optional detail line for one row. A consult is explained by the model that
+ * priced it (`r.model`), falling back to the month's contract model.
+ */
+export function rowLabel(r: RowLike, monthModel?: PayModel | null): { label: string; detail?: string } {
+    const model = r.model ?? monthModel;
     switch (r.kind) {
         case 'CONSULT_EARNING': {
             if (r.feePaise == null) return { label: 'Consultation' };
@@ -369,7 +383,8 @@ export function statementCsv(m: DoctorMonth, doctorName: string): string {
     lines.push(['Date', 'Item', 'Detail', 'Amount (INR)'].map(textCell).join(','));
     for (const r of m.entries) {
         const { label, detail } = rowLabel(r, model);
-        lines.push([textCell(istDayKey(new Date(r.eventAt))), textCell(label), textCell(detail ?? ''), amountCell(r.amountPaise)].join(','));
+        const when = isMonthEndRow(r.kind) ? 'Month end' : istDayKey(new Date(r.eventAt));
+        lines.push([textCell(when), textCell(label), textCell(detail ?? ''), amountCell(r.amountPaise)].join(','));
     }
     for (const r of m.planned) {
         const { label, detail } = rowLabel({ ...r, feePaise: null, gatewayPaise: null, penaltyNumber: null }, model);

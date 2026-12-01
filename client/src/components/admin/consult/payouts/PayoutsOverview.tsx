@@ -46,7 +46,7 @@ function Row({ r, month }: { r: PayoutRow; month: string }) {
                     <p className="text-xs text-gray-500">
                         {r.model ? MODEL_LABEL[r.model] : <span className="text-amber-700">No contract</span>}
                         {' · '}{r.consultCount} {r.consultCount === 1 ? 'consult' : 'consults'}
-                        {r.noShowCount > 0 && <> · {r.noShowCount} no-show{r.noShowCount > 1 ? 's' : ''}</>}
+                        {r.penaltyCount > 0 && <> · {r.penaltyCount} no-show {r.penaltyCount > 1 ? 'penalties' : 'penalty'}</>}
                         {' · '}total {money(r.totalPaise)}
                         {r.carryOutPaise < 0 && <span className="text-red-600"> · {money(-r.carryOutPaise)} owed by the doctor</span>}
                     </p>

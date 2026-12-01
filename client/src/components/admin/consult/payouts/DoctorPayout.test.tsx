@@ -56,7 +56,7 @@ const DOCTOR = { id: 'd1', displayName: 'Dr Meera Rao' };
 const commission = { model: 'COMMISSION' as const, commissionBps: 2000, payrollBasis: null, monthlySalaryPaise: null, hourlyRatePaise: null, subscriptionFeePaise: null, includedConsults: null, extraConsultPaise: null };
 const totals = { consultCount: 1, earningsPaise: 40_000, penaltiesPaise: 0, payrollPaise: 0, subscriptionPaise: 0, adjustmentsPaise: 0, carryInPaise: 0, totalPaise: 40_000, payablePaise: 40_000, carryOutPaise: 0 };
 const open = (over: Partial<AdminMonthStatement> = {}): AdminMonthStatement => ({
-    doctor: DOCTOR, month: '2026-11', status: 'OPEN', closable: true, earlierMonthOpen: false, firstOpenMonth: null, settlement: null,
+    doctor: DOCTOR, month: '2026-11', status: 'OPEN', closable: true, earlierMonthOpen: false, firstOpenMonth: null, beforeStart: false, settlement: null,
     contract: commission, totals, entries: [], planned: [], usage: null, ...over,
 });
 const settlement = (over: object = {}) => ({
@@ -171,6 +171,14 @@ describe('Doctor payout drill-down', () => {
         await act(async () => button('Correct a mistake')!.click());
         expect(document.querySelector('[role=dialog]')?.textContent).toContain('re-priced');
         expect(document.querySelector('[role=dialog]')?.textContent).toContain('Refused once one of this contract');
+    });
+
+    it('a month before the doctor\'s payouts start says there is nothing to settle', async () => {
+        m.payoutMonth.mockResolvedValue(open({ closable: false, beforeStart: true, firstOpenMonth: '2026-11', month: '2026-09' }));
+        await render('2026-09');
+        expect(text()).toContain('Nothing to settle: this doctor\'s payouts start in November 2026.');
+        expect(button('Close month')).toBeUndefined();
+        expect(text()).not.toContain('Set this doctor');
     });
 
     it('a doctor with no contract: the first one applies now and covers past consults', async () => {

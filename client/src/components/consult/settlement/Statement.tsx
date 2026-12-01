@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Badge } from '@/components/ui';
 import { formatIstDay } from '@/lib/consult/time';
 import {
-    money, monthName, recentMonths, rowLabel, shiftMonth, signedMoney,
+    isMonthEndRow, money, monthName, recentMonths, rowLabel, shiftMonth, signedMoney,
     type LedgerRow, type MonthStatus, type PayModel, type PlannedRow, type SubscriptionUsage, type Totals,
 } from '@/lib/consult/settlement';
 import { cn } from '@/lib/utils';
@@ -108,7 +108,7 @@ export function RowsList({ entries, planned, model, status, usage, renderExtra }
                                 <div className="min-w-0">
                                     <p className="text-sm font-semibold text-ink">{label}</p>
                                     <p className="text-xs text-ink-muted">
-                                        {r.kind === 'PAYROLL' || r.kind === 'SUBSCRIPTION_FEE' || r.kind === 'SUBSCRIPTION_EXTRA' ? 'Month end' : formatIstDay(r.eventAt)}
+                                        {isMonthEndRow(r.kind) ? 'Month end' : formatIstDay(r.eventAt)}
                                         {detail && <> · <span className="break-words">{detail}</span></>}
                                     </p>
                                     {renderExtra?.(r)}

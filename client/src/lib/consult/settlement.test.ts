@@ -16,6 +16,8 @@ describe('settlement money', () => {
         expect(money(1_234_567_89)).toBe('₹12,34,567.89');
         expect(money(-20_000)).toBe('−₹200');
         expect(money(0)).toBe('₹0');
+        expect(money(49_950)).toBe('₹499.50');
+        expect(money(-1_250)).toBe('−₹12.50');
         expect(signedMoney(40_000)).toBe('+₹400');
         expect(signedMoney(-35_000)).toBe('−₹350');
     });
@@ -59,6 +61,8 @@ describe('row labels', () => {
         expect(rowLabel({ ...base, kind: 'CONSULT_EARNING', amountPaise: 40_000, feePaise: 50_000 }, 'COMMISSION').detail).toBe('Fee ₹500 less ₹100 commission');
         expect(rowLabel({ ...base, kind: 'CONSULT_EARNING', amountPaise: 48_702, feePaise: 50_000, gatewayPaise: 1_298 }, 'SUBSCRIPTION').detail).toBe('Fee ₹500 less ₹12.98 card charges');
         expect(rowLabel({ ...base, kind: 'CONSULT_EARNING', amountPaise: 0, feePaise: 50_000 }, 'PAYROLL').detail).toBe('Fee ₹500, covered by your pay');
+        // A row priced under other terms (a late row, or a month after a change) is explained by its own model.
+        expect(rowLabel({ ...base, kind: 'CONSULT_EARNING', amountPaise: 40_000, feePaise: 50_000, model: 'COMMISSION' }, 'SUBSCRIPTION').detail).toBe('Fee ₹500 less ₹100 commission');
     });
     it('numbers penalties and reads month-end rows', () => {
         expect(rowLabel({ ...base, kind: 'NO_SHOW_PENALTY', amountPaise: -20_000, penaltyNumber: 2 })).toEqual({ label: 'No-show penalty', detail: '2nd no-show that month' });
@@ -120,6 +124,9 @@ describe('statement CSV', () => {
         // The adjustment happened after IST midnight: 1 Dec IST.
         expect(csv).toContain('"2026-12-01","Adjustment"');
         expect(csv).toContain('"Month end","Subscription fee (estimate)","Subscription, 20 consults",-2000.00');
+        // A closed month's month-end rows are not dated the 1st.
+        const closed = statementCsv({ ...month, status: 'CLOSED', planned: [], entries: [{ id: '3', kind: 'PAYROLL', eventAt: '2026-10-31T18:30:00Z', amountPaise: 3_000_000, consultationId: null, feePaise: null, gatewayPaise: null, penaltyNumber: null, quantity: 30, note: 'Monthly salary' }] }, 'Dr X');
+        expect(closed).toContain('"Month end","Monthly salary","",30000.00');
         expect(csv).toContain('"Carried to next month",,,-1712.98');
     });
     it('never lets a cell start a spreadsheet formula', () => {

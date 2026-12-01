@@ -35,6 +35,8 @@ import { DoctorError } from './doctors.status';
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
+/** Writes the audit row in the same transaction as the change, so a change never lands without one. */
+export type AuditHook = (tx: Tx) => Promise<unknown>;
 
 // ── IST months ──────────────────────────────────────────
 
@@ -415,7 +417,7 @@ export const adjustmentSchema = z.object({
 });
 
 /** `created` is false when this requestId was already used: the same row comes back and nothing is written. */
-export async function addAdjustment(doctorId: string, input: unknown, adminId: string, deps: { db?: Db; now?: Date } = {}) {
+export async function addAdjustment(doctorId: string, input: unknown, adminId: string, deps: { db?: Db; now?: Date; audit?: (tx: Tx, entry: { id: string; amountPaise: number; note: string | null }) => Promise<unknown> } = {}) {
     const db = deps.db ?? prisma;
     const now = deps.now ?? new Date();
     const parsed = adjustmentSchema.safeParse(input);
@@ -442,6 +444,7 @@ export async function addAdjustment(doctorId: string, input: unknown, adminId: s
                     amountPaise: a.amountPaise, consultationId: a.consultationId ?? null, note: a.reason, createdById: adminId,
                 },
             });
+            await deps.audit?.(tx, entry);
             return { entry, created: true };
         });
     } catch (e) {
@@ -557,6 +560,15 @@ const contractView = (k: DoctorContract) => ({
 });
 
 /**
+ * Each row with the pay model it was priced under (its own contract), so a row that landed in a later
+ * month, or a month after a change of terms, is still explained by the right terms.
+ */
+function withModels<E extends { contractId: string | null }>(entries: E[], contracts: Pick<DoctorContract, 'id' | 'model'>[]) {
+    const models = new Map(contracts.map((k) => [k.id, k.model]));
+    return entries.map((e) => ({ ...e, model: e.contractId ? models.get(e.contractId) ?? null : null }));
+}
+
+/**
  * A month's statement for one doctor. A closed month comes from its settlement row; an open one is
  * worked out now, including the month-end rows it would get if it closed with what is known so far.
  */
@@ -575,7 +587,11 @@ export async function monthStatement(doctorId: string, month: string, deps: { db
         const usage = snap?.model === 'SUBSCRIPTION' && snap.startsAt
             ? await subscriptionUsage(db, doctorId, periodStart, { startsAt: new Date(snap.startsAt), includedConsults: snap.includedConsults ?? null })
             : null;
-        return { doctor, month, periodStart, periodEnd, status: settlement.status, closable: false, earlierMonthOpen: false, firstOpenMonth: null as string | null, settlement, contract: settlement.contractSnapshot, totals: null, entries, planned: [] as PlannedRow[], usage };
+        const contracts = await db.doctorContract.findMany({ where: { doctorId } });
+        return {
+            doctor, month, periodStart, periodEnd, status: settlement.status, closable: false, earlierMonthOpen: false, firstOpenMonth: null as string | null, beforeStart: false,
+            settlement, contract: settlement.contractSnapshot, totals: null, entries: withModels(entries, contracts), planned: [] as PlannedRow[], usage,
+        };
     }
 
     return db.$transaction(async (tx) => {
@@ -588,18 +604,21 @@ export async function monthStatement(doctorId: string, month: string, deps: { db
         const carriesIn = !!prev && nextMonth(prev.periodStart).getTime() === periodStart.getTime();
         const totals = totalsFor([...entries, ...planned], carriesIn ? prev.carryOutPaise : 0);
         const usage = contract?.model === 'SUBSCRIPTION' ? await subscriptionUsage(tx, doctorId, periodStart, contract) : null;
-        // The month closeMonth would take next: an earlier one means this one cannot close yet.
+        // The month closeMonth would take next: an earlier one means this one cannot close yet; a later
+        // one means this month is before the doctor's payouts start (nothing to settle, never closed).
         const first = await firstOpenMonth(tx, doctorId);
         const earlierMonthOpen = !!first && first < periodStart;
+        const beforeStart = !first || first > periodStart;
         return {
             earlierMonthOpen,
-            firstOpenMonth: earlierMonthOpen ? monthKey(first!) : null,
+            firstOpenMonth: first && first.getTime() !== periodStart.getTime() ? monthKey(first) : null,
+            beforeStart,
             doctor, month, periodStart, periodEnd,
             status: 'OPEN' as const,
-            closable: now >= periodEnd && !!contract,
+            closable: now >= periodEnd && !!contract && !!first && first.getTime() === periodStart.getTime(),
             settlement: null,
             contract: contract ? contractView(contract) : null,
-            totals, entries, planned, usage,
+            totals, entries: withModels(entries, contracts), planned, usage,
         };
     });
 }
@@ -608,7 +627,7 @@ export async function monthStatement(doctorId: string, month: string, deps: { db
  * Closes a doctor's month: writes its month-end rows, snapshots the totals and locks it. Months close
  * in order, only once they are over, and only with a contract in force.
  */
-export async function closeMonth(doctorId: string, month: string, adminId: string, deps: { db?: Db; now?: Date } = {}) {
+export async function closeMonth(doctorId: string, month: string, adminId: string, deps: { db?: Db; now?: Date; audit?: (tx: Tx, s: { id: string; payablePaise: number; carryOutPaise: number }) => Promise<unknown> } = {}) {
     const db = deps.db ?? prisma;
     const now = deps.now ?? new Date();
     const periodStart = parseMonth(month);
@@ -645,6 +664,7 @@ export async function closeMonth(doctorId: string, month: string, adminId: strin
                 ...(nothingDue ? { status: 'PAID' as const, paidAt: now, paidReference: 'NOTHING_DUE', paidById: adminId, paidMarkedAt: now } : {}),
             },
         });
+        await deps.audit?.(tx, settlement);
         return { settlement, created: true };
     });
 }
@@ -655,7 +675,10 @@ export const markPaidSchema = z.object({
 });
 
 /** Records the bank transfer for a closed month. Repeating it with the same reference changes nothing. */
-export async function markMonthPaid(doctorId: string, month: string, input: unknown, adminId: string, deps: { db?: Db; now?: Date } = {}) {
+export async function markMonthPaid(
+    doctorId: string, month: string, input: unknown, adminId: string,
+    deps: { db?: Db; now?: Date; audit?: (tx: Tx, s: { id: string; paidReference: string | null; paidAt: Date | null }) => Promise<unknown> } = {},
+) {
     const db = deps.db ?? prisma;
     const now = deps.now ?? new Date();
     const periodStart = parseMonth(month);
@@ -664,20 +687,27 @@ export async function markMonthPaid(doctorId: string, month: string, input: unkn
     const paidAt = new Date(Date.parse(`${parsed.data.paidOn}T00:00:00Z`) - IST_MS);
     if (Number.isNaN(paidAt.getTime()) || new Date(paidAt.getTime() + IST_MS).toISOString().slice(0, 10) !== parsed.data.paidOn) throw new DoctorError(400, 'Enter a real date');
     if (paidAt.getTime() > now.getTime()) throw new DoctorError(400, 'The payment date cannot be in the future');
-    const s = await db.doctorSettlement.findUnique({ where: { doctorId_periodStart: { doctorId, periodStart } } });
-    if (!s) throw new DoctorError(409, 'Close the month before marking it paid');
-    if (paidAt < s.periodEnd) throw new DoctorError(400, 'The payment date is before the month ended');
-    if (s.status === 'PAID') {
-        if (s.paidReference === parsed.data.reference) return s;
-        throw new DoctorError(409, 'This month is already marked paid');
-    }
-    const res = await db.doctorSettlement.updateMany({
-        where: { id: s.id, status: 'CLOSED' },
-        data: { status: 'PAID', paidAt, paidReference: parsed.data.reference, paidById: adminId, paidMarkedAt: now },
+    return db.$transaction(async (tx) => {
+        const s = await tx.doctorSettlement.findUnique({ where: { doctorId_periodStart: { doctorId, periodStart } } });
+        if (!s) throw new DoctorError(409, 'Close the month before marking it paid');
+        if (paidAt < s.periodEnd) throw new DoctorError(400, 'The payment date is before the month ended');
+        if (s.status === 'PAID') {
+            // A repeat with the same reference (a lost reply, a double click) changes nothing and is not audited again.
+            if (s.paidReference === parsed.data.reference) return s;
+            throw new DoctorError(409, 'This month is already marked paid');
+        }
+        const res = await tx.doctorSettlement.updateMany({
+            where: { id: s.id, status: 'CLOSED' },
+            data: { status: 'PAID', paidAt, paidReference: parsed.data.reference, paidById: adminId, paidMarkedAt: now },
+        });
+        const after = await tx.doctorSettlement.findUniqueOrThrow({ where: { id: s.id } });
+        if (res.count === 0) {
+            if (after.paidReference !== parsed.data.reference) throw new DoctorError(409, 'This month is already marked paid');
+            return after;
+        }
+        await deps.audit?.(tx, after);
+        return after;
     });
-    const after = await db.doctorSettlement.findUniqueOrThrow({ where: { id: s.id } });
-    if (res.count === 0 && after.paidReference !== parsed.data.reference) throw new DoctorError(409, 'This month is already marked paid');
-    return after;
 }
 
 /** One row per doctor for a month: open or closed, payable, flags. For the super admin's list. */
@@ -693,6 +723,8 @@ export async function monthOverview(month: string, deps: { db?: Db; now?: Date }
     const out = [];
     for (const d of doctors) {
         const st = await monthStatement(d.id, month, { db, now });
+        // Before their first month with anything to settle: not part of this month's payouts.
+        if (st.beforeStart) continue;
         const totals = st.settlement ?? st.totals!;
         out.push({
             doctorId: d.id,
@@ -705,7 +737,8 @@ export async function monthOverview(month: string, deps: { db?: Db; now?: Date }
             payablePaise: totals.payablePaise,
             carryOutPaise: totals.carryOutPaise,
             removalFlag: st.entries.some((e) => e.removalFlag),
-            noShowCount: st.entries.filter((e) => e.kind === 'NO_SHOW_PENALTY').length,
+            // Penalty rows in this month's statement (a late one from a closed month lands here too).
+            penaltyCount: st.entries.filter((e) => e.kind === 'NO_SHOW_PENALTY').length,
             closable: st.closable,
             earlierMonthOpen: st.earlierMonthOpen,
             firstOpenMonth: st.firstOpenMonth,
@@ -721,7 +754,7 @@ export async function myMonth(doctorId: string, month: string, deps: { db?: Db; 
     const st = await monthStatement(doctorId, month, deps);
     const entries = st.entries.map((e) => ({
         id: e.id, kind: e.kind, eventAt: e.eventAt, amountPaise: e.amountPaise, consultationId: e.consultationId,
-        feePaise: e.feePaise, gatewayPaise: e.gatewayPaise, penaltyNumber: e.penaltyNumber, quantity: e.quantity, note: e.note,
+        feePaise: e.feePaise, gatewayPaise: e.gatewayPaise, penaltyNumber: e.penaltyNumber, quantity: e.quantity, note: e.note, model: e.model,
     }));
     const totals = st.settlement
         ? (({ consultCount, earningsPaise, penaltiesPaise, payrollPaise, subscriptionPaise, adjustmentsPaise, carryInPaise, totalPaise, payablePaise, carryOutPaise }) =>

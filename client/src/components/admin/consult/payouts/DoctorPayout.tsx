@@ -152,6 +152,9 @@ function AdjustDialog({ doctorId, doctorName, onClose, onDone }: { doctorId: str
                 <Field label="Reason" htmlFor="adj-reason" hint="Required, 3 to 300 characters. Shown to the doctor.">
                     <textarea id="adj-reason" className={cn(inputCls, 'min-h-20 py-2')} value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
                 </Field>
+                {a.error?.includes('already used') && (
+                    <p className="text-sm text-gray-700">An earlier try from this dialog was saved with a different amount. Close the dialog and check the rows before adding another adjustment.</p>
+                )}
                 {paise ? <p className="text-sm text-gray-700">Writes <span className="font-semibold tabular-nums">{direction === 'add' ? '+' : ''}{money(direction === 'add' ? paise : -paise)}</span> into {into}.</p> : null}
                 {a.error && <p role="alert" className="text-sm font-semibold text-destructive">{a.error}</p>}
                 <DialogButtons busy={a.busy} onClose={onClose} label="Add adjustment" disabled={!valid} onSubmit={() => a.run(async () => {
@@ -236,8 +239,11 @@ export function DoctorPayout({ doctorId, initialMonth }: { doctorId: string; ini
                                 Months close in order. {st.firstOpenMonth ? `Close ${monthName(st.firstOpenMonth)} first.` : 'Close the earlier one first.'} Until then this month shows no carry from before.
                             </Notice>
                         )}
-                        {st.status === 'OPEN' && !over && <p className="text-sm text-gray-500">This month is still running: totals are an estimate. It can be closed from 1 {monthName(shiftMonth(st.month, 1))}.</p>}
-                        {st.status === 'OPEN' && over && !st.contract && <Notice tone="warning">Set this doctor&apos;s contract (below) before closing the month.</Notice>}
+                        {st.status === 'OPEN' && st.beforeStart && (
+                            <Notice tone="muted">Nothing to settle: {st.firstOpenMonth ? `this doctor's payouts start in ${monthName(st.firstOpenMonth)}.` : 'this doctor has no contract or activity yet.'}</Notice>
+                        )}
+                        {st.status === 'OPEN' && !st.beforeStart && !over && <p className="text-sm text-gray-500">This month is still running: totals are an estimate. It can be closed from 1 {monthName(shiftMonth(st.month, 1))}.</p>}
+                        {st.status === 'OPEN' && !st.beforeStart && over && !st.contract && <Notice tone="warning">Set this doctor&apos;s contract (below) before closing the month.</Notice>}
                         {st.status === 'PAID' && st.settlement && st.settlement.paidReference !== NOTHING_DUE && (
                             <p className="text-sm text-gray-700">Paid on <span className="font-semibold">{istDate(st.settlement.paidAt!)}</span>, reference <span className="break-all font-semibold">{st.settlement.paidReference}</span>.</p>
                         )}

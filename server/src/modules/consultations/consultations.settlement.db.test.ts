@@ -392,12 +392,57 @@ describeDb('doctor settlement ledger (real Postgres)', () => {
 
         const rowsOf = await st.monthOverview('2026-11', { db: db(), now: NOV_DONE });
         const byId = new Map(rowsOf.map((r) => [r.doctorId, r]));
-        expect(byId.get(flagged.profile.id)).toMatchObject({ status: 'OPEN', removalFlag: true, noShowCount: 6, closable: true, earlierMonthOpen: false, paidAt: null });
+        expect(byId.get(flagged.profile.id)).toMatchObject({ status: 'OPEN', removalFlag: true, penaltyCount: 6, closable: true, earlierMonthOpen: false, paidAt: null });
         // October still open for this doctor: November cannot be closed before it.
-        expect(byId.get(late.profile.id)).toMatchObject({ status: 'OPEN', earlierMonthOpen: true, firstOpenMonth: '2026-10', removalFlag: false, noShowCount: 0 });
+        expect(byId.get(late.profile.id)).toMatchObject({ status: 'OPEN', earlierMonthOpen: true, firstOpenMonth: '2026-10', removalFlag: false, penaltyCount: 0 });
         expect(byId.get(idle.profile.id)).toMatchObject({ earlierMonthOpen: true, firstOpenMonth: '2026-10' });
         await expect(st.closeMonth(idle.profile.id, '2026-11', admin.id, { db: db(), now: NOV_DONE })).rejects.toThrow(/Close 2026-10 first/);
         expect(byId.get(paid.profile.id)).toMatchObject({ status: 'PAID', closable: false, paidReference: 'UTR42', paidAt: new Date('2026-12-01T18:30:00Z') });
+    });
+
+    it('a month before the doctor\'s first one to settle cannot be closed and is left out of the overview', async () => {
+        const d = await doctorWith(commission);
+        await consult(d.profile.id, { startsAt: ist('2026-11-05T10:00:00'), status: 'COMPLETED' });
+        await st.syncDoctorLedger({ db: db() });
+        const sep = await st.monthStatement(d.profile.id, '2026-09', { db: db(), now: NOV_DONE });
+        expect([sep.closable, sep.earlierMonthOpen, sep.beforeStart, sep.firstOpenMonth]).toEqual([false, false, true, '2026-11']);
+        expect((await st.monthOverview('2026-09', { db: db(), now: NOV_DONE })).map((r) => r.doctorId)).not.toContain(d.profile.id);
+        const nov = await st.monthStatement(d.profile.id, '2026-11', { db: db(), now: NOV_DONE });
+        expect([nov.closable, nov.beforeStart, nov.firstOpenMonth]).toEqual([true, false, null]);
+    });
+
+    it('each row says which pay model priced it, also when it lands in a month under other terms', async () => {
+        const d = await doctorWith(commission);
+        // Subscription from December; a November consult is synced only after November closed.
+        await st.setContract(d.profile.id, { model: 'SUBSCRIPTION', subscriptionFeePaise: 0, includedConsults: 10, extraConsultPaise: 0 }, admin.id, { db: db(), now: ist('2026-11-20T10:00:00') });
+        await consult(d.profile.id, { startsAt: ist('2026-11-05T10:00:00'), status: 'COMPLETED' });
+        await st.closeMonth(d.profile.id, '2026-11', admin.id, { db: db(), now: NOV_DONE });
+        await consult(d.profile.id, { startsAt: ist('2026-11-28T10:00:00'), status: 'COMPLETED' });
+        await consult(d.profile.id, { startsAt: ist('2026-12-03T10:00:00'), status: 'COMPLETED' });
+        await st.syncDoctorLedger({ db: db() });
+        const dec = await st.myMonth(d.profile.id, '2026-12', { db: db(), now: ist('2026-12-10T10:00:00') });
+        expect(dec.entries.map((e) => [e.model, e.amountPaise])).toEqual([['COMMISSION', 40_000], ['SUBSCRIPTION', 50_000 - 1_298]]);
+        const closedNov = await st.myMonth(d.profile.id, '2026-11', { db: db(), now: ist('2026-12-10T10:00:00') });
+        expect(closedNov.entries.map((e) => e.model)).toEqual(['COMMISSION']);
+    });
+
+    it('audit rows commit with the change: a failed audit leaves no adjustment, close or payment behind', async () => {
+        const d = await doctorWith(commission);
+        await consult(d.profile.id, { startsAt: ist('2026-11-05T10:00:00'), status: 'COMPLETED' });
+        const boom = async () => { throw new Error('audit down'); };
+        const adj = { amountPaise: 500, reason: 'Goodwill', requestId: randomUUID() };
+        await expect(st.addAdjustment(d.profile.id, adj, admin.id, { db: db(), now: ist('2026-11-20T10:00:00'), audit: boom })).rejects.toThrow('audit down');
+        expect(await testDb.doctorLedgerEntry.count({ where: { kind: 'ADJUSTMENT' } })).toBe(0);
+        // The retry with the same request id now writes the row and its audit.
+        let audited = 0;
+        const ok = await st.addAdjustment(d.profile.id, adj, admin.id, { db: db(), now: ist('2026-11-20T10:00:00'), audit: async () => { audited++; } });
+        expect([ok.created, audited]).toEqual([true, 1]);
+
+        await expect(st.closeMonth(d.profile.id, '2026-11', admin.id, { db: db(), now: NOV_DONE, audit: boom })).rejects.toThrow('audit down');
+        expect(await testDb.doctorSettlement.count({ where: { doctorId: d.profile.id } })).toBe(0);
+        await st.closeMonth(d.profile.id, '2026-11', admin.id, { db: db(), now: NOV_DONE });
+        await expect(st.markMonthPaid(d.profile.id, '2026-11', { reference: 'UTR5', paidOn: '2026-12-02' }, admin.id, { db: db(), now: ist('2026-12-03T10:00:00'), audit: boom })).rejects.toThrow('audit down');
+        expect((await testDb.doctorSettlement.findFirstOrThrow({ where: { doctorId: d.profile.id } })).status).toBe('CLOSED');
     });
 
     // ── HTTP and access ─────────────────────────────────
@@ -437,6 +482,10 @@ describeDb('doctor settlement ledger (real Postgres)', () => {
         expect([a1.status, a2.status]).toEqual([200, 200]);
         expect(a1.body.id).toBe(a2.body.id);
         expect(await testDb.adminAuditLog.count({ where: { targetId: d.profile.id, action: 'DOCTOR_LEDGER_ADJUSTMENT' } })).toBe(1);
+        // Mark paid again with the same reference (a lost reply): no second audit row.
+        const again = await call(adminApp, 'POST', `/admin/consult/settlement/doctors/${d.profile.id}/months/2026-11/paid`, admin, { reference: 'UTR999', paidOn: today });
+        expect(again.status).toBe(200);
+        expect(await testDb.adminAuditLog.count({ where: { targetId: d.profile.id, action: 'DOCTOR_MONTH_PAID' } })).toBe(1);
     });
 
     it('a doctor sees only their own month, without DocNow\'s margin; others are refused', async () => {
