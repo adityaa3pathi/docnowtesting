@@ -486,13 +486,7 @@ async function monthEndRows(tx: Tx, doctorId: string, periodStart: Date, contrac
     }
     if (contract.model === 'SUBSCRIPTION') {
         const fee = Math.floor(((contract.subscriptionFeePaise ?? 0) * cover.days) / cover.of);
-        const included = Math.floor(((contract.includedConsults ?? 0) * cover.days) / cover.of);
-        const subContracts = await tx.doctorContract.findMany({ where: { doctorId, model: 'SUBSCRIPTION' }, select: { id: true } });
-        // Only consults since the subscription started count against it. Earlier ones the first
-        // contract covers are the doctor's, with no fee and no extras: they never agreed a plan then.
-        const used = cover.days === 0 ? 0 : await tx.doctorLedgerEntry.count({
-            where: { doctorId, periodStart, kind: 'CONSULT_EARNING', contractId: { in: subContracts.map((k) => k.id) }, eventAt: { gte: contract.startsAt } },
-        });
+        const { used, included } = await subscriptionUsage(tx, doctorId, periodStart, contract);
         const extra = Math.max(0, used - included);
         const rows: PlannedRow[] = [];
         if (fee > 0) rows.push({ key: `subfee:${tag}`, kind: 'SUBSCRIPTION_FEE', amountPaise: -fee, quantity: included, note: `Subscription, ${included} consults${prorated}` });
@@ -500,6 +494,26 @@ async function monthEndRows(tx: Tx, doctorId: string, periodStart: Date, contrac
         return rows;
     }
     return [];
+}
+
+/**
+ * A subscription month's consults counted against the plan, and the plan's included consults
+ * (prorated like the fee). The month-end rows charge extras from this; screens show "used X of Y".
+ */
+async function subscriptionUsage(
+    tx: Tx, doctorId: string, periodStart: Date,
+    contract: Pick<DoctorContract, 'startsAt' | 'includedConsults'>,
+): Promise<{ used: number; included: number }> {
+    const cover = coveredDays(periodStart, nextMonth(periodStart), contract.startsAt);
+    const included = Math.floor(((contract.includedConsults ?? 0) * cover.days) / cover.of);
+    if (cover.days === 0) return { used: 0, included };
+    const subContracts = await tx.doctorContract.findMany({ where: { doctorId, model: 'SUBSCRIPTION' }, select: { id: true } });
+    // Only consults since the subscription started count against it. Earlier ones the first
+    // contract covers are the doctor's, with no fee and no extras: they never agreed a plan then.
+    const used = await tx.doctorLedgerEntry.count({
+        where: { doctorId, periodStart, kind: 'CONSULT_EARNING', contractId: { in: subContracts.map((k) => k.id) }, eventAt: { gte: contract.startsAt } },
+    });
+    return { used, included };
 }
 
 type EntryRow = { kind: DoctorLedgerKind; amountPaise: number };
@@ -554,7 +568,12 @@ export async function monthStatement(doctorId: string, month: string, deps: { db
     const entries = await db.doctorLedgerEntry.findMany({ where: { doctorId, periodStart }, orderBy: [{ eventAt: 'asc' }, { createdAt: 'asc' }] });
     const settlement = await db.doctorSettlement.findUnique({ where: { doctorId_periodStart: { doctorId, periodStart } } });
     if (settlement) {
-        return { doctor, month, periodStart, periodEnd, status: settlement.status, closable: false, earlierMonthOpen: false, settlement, contract: settlement.contractSnapshot, totals: null, entries, planned: [] as PlannedRow[] };
+        // The terms the month closed under (startsAt is a string in the JSON snapshot).
+        const snap = settlement.contractSnapshot as { model?: string; startsAt?: string; includedConsults?: number | null } | null;
+        const usage = snap?.model === 'SUBSCRIPTION' && snap.startsAt
+            ? await subscriptionUsage(db, doctorId, periodStart, { startsAt: new Date(snap.startsAt), includedConsults: snap.includedConsults ?? null })
+            : null;
+        return { doctor, month, periodStart, periodEnd, status: settlement.status, closable: false, earlierMonthOpen: false, firstOpenMonth: null as string | null, settlement, contract: settlement.contractSnapshot, totals: null, entries, planned: [] as PlannedRow[], usage };
     }
 
     return db.$transaction(async (tx) => {
@@ -566,17 +585,19 @@ export async function monthStatement(doctorId: string, month: string, deps: { db
         // yet (the month before them may still change it), so a debt is never shown twice.
         const carriesIn = !!prev && nextMonth(prev.periodStart).getTime() === periodStart.getTime();
         const totals = totalsFor([...entries, ...planned], carriesIn ? prev.carryOutPaise : 0);
+        const usage = contract?.model === 'SUBSCRIPTION' ? await subscriptionUsage(tx, doctorId, periodStart, contract) : null;
+        // The month closeMonth would take next: an earlier one means this one cannot close yet.
+        const first = await firstOpenMonth(tx, doctorId);
+        const earlierMonthOpen = !!first && first < periodStart;
         return {
-            earlierMonthOpen: !!(await tx.doctorLedgerEntry.findFirst({
-                where: { doctorId, periodStart: { lt: periodStart, ...(prev ? { gt: prev.periodStart } : {}) } },
-                select: { id: true },
-            })) || (!!prev && !carriesIn),
+            earlierMonthOpen,
+            firstOpenMonth: earlierMonthOpen ? monthKey(first!) : null,
             doctor, month, periodStart, periodEnd,
             status: 'OPEN' as const,
             closable: now >= periodEnd && !!contract,
             settlement: null,
             contract: contract ? contractView(contract) : null,
-            totals, entries, planned,
+            totals, entries, planned, usage,
         };
     });
 }
@@ -682,6 +703,11 @@ export async function monthOverview(month: string, deps: { db?: Db; now?: Date }
             payablePaise: totals.payablePaise,
             carryOutPaise: totals.carryOutPaise,
             removalFlag: st.entries.some((e) => e.removalFlag),
+            noShowCount: st.entries.filter((e) => e.kind === 'NO_SHOW_PENALTY').length,
+            closable: st.closable,
+            earlierMonthOpen: st.earlierMonthOpen,
+            firstOpenMonth: st.firstOpenMonth,
+            paidAt: st.settlement?.paidAt ?? null,
             paidReference: st.settlement?.paidReference ?? null,
         });
     }
@@ -707,6 +733,7 @@ export async function myMonth(doctorId: string, month: string, deps: { db?: Db; 
         paid: st.settlement?.status === 'PAID' ? { paidAt: st.settlement.paidAt, reference: st.settlement.paidReference } : null,
         entries,
         planned: st.planned.map(({ kind, amountPaise, quantity, note }) => ({ kind, amountPaise, quantity, note })),
+        usage: st.usage,
     };
 }
 

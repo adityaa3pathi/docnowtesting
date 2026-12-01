@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ArrowLeft, CalendarOff, Clock, LayoutDashboard, Star, Stethoscope, Users } from 'lucide-react';
+import { ArrowLeft, CalendarOff, Clock, IndianRupee, LayoutDashboard, Star, Stethoscope, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { DocnowLogo } from '@/components/DocnowLogo';
 import { ErrorState, LoadingBlock } from '@/components/consult/States';
@@ -19,6 +19,7 @@ const TOOLS = [
     { href: '/doctor/consultations', label: 'Consultations', icon: Stethoscope },
     { href: '/doctor/patients', label: 'Patients', icon: Users },
     { href: '/doctor/reviews', label: 'Reviews', icon: Star },
+    { href: '/doctor/earnings', label: 'Earnings', icon: IndianRupee },
     { href: '/doctor/availability', label: 'Hours', icon: Clock },
     { href: '/doctor/leave', label: 'Leave', icon: CalendarOff },
 ];

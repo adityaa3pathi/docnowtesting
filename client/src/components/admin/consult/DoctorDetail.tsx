@@ -126,6 +126,13 @@ export function DoctorDetail({ id }: { id: string }) {
                 <div className="mt-4"><Button onClick={save} disabled={!dirty || !feeValid || saving}>{saving ? 'Saving...' : 'Save changes'}</Button></div>
             </section>
 
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:px-8" aria-labelledby="payout-h">
+                <div>
+                    <h2 id="payout-h" className="text-lg font-semibold text-gray-900">Payouts and contract</h2>
+                    <p className="text-sm text-gray-500">Pay terms, monthly statements, closing months and transfers.</p>
+                </div>
+                <Link href={`/super-admin/consult-payouts/${id}`} className="rounded-lg border border-border-strong px-3 py-2 text-sm font-medium text-ink hover:bg-surface-subtle">Open Doctor Payouts</Link>
+            </section>
             <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-8" aria-labelledby="status-h">
                 <h2 id="status-h" className="mb-3 text-lg font-semibold text-gray-900">Approval</h2>
                 {!hasFee && doc.status !== 'APPROVED' && (
