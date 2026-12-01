@@ -5,6 +5,7 @@ import { CONSENT_VERSION, RECORD_SHARE_VERSION } from './consent';
 import { recordServerDate } from './time';
 import type { GuestInfo } from './guest';
 import type { ChatApi, ChatMessage, ChatThread } from './chat';
+import type { AdminLedgerRow, AdminMonthStatement, AdminSettlement, ContractInput, ContractVersion, DoctorMonth, PayoutOverview, SettlementSettings } from './settlement';
 import type {
     ConsultPromoQuote,
     AdminAppointment, AdminAppointmentDetail, AdminDoctor, DoctorChangeQueue, DoctorChangeRequest, DoctorChangeStatus, AttendanceReport, AvailabilityWindow, BookingView, CancelPreview, DoctorGender, CancelResult,
@@ -141,6 +142,8 @@ export const instant = {
 
 export const doctor = {
     me: () => api.get<DoctorMe>('/doctor/me').then(data),
+    /** Their own month (P13): rows, totals, paid or not. No DocNow margin. */
+    earnings: (month: string) => api.get<DoctorMonth>('/doctor/me/earnings', { params: { month } }).then(data),
     /** Their own visible reviews, read-only. */
     reviews: (page = 1) => api.get<DoctorReviewPage>('/doctor/me/reviews', { params: { page } }).then(data),
     /** Instant consults: the online switch, the panel's check-in (also how a ring arrives), and answering a ring. */
@@ -271,6 +274,28 @@ export const admin = {
     instantRequest: (id: string) => api.get<AdminInstantRequestDetail>(`/admin/consult/instant/requests/${id}`).then(data),
     instantOutcomes: (window: InstantOutcomeWindow) =>
         api.get<AdminInstantOutcomes>('/admin/consult/instant/outcomes', { params: { window } }).then(data),
+    /** Doctor settlement (P13): one row per doctor for a month. */
+    payouts: (month: string) => api.get<PayoutOverview>(`/admin/consult/settlement/months/${month}`).then(data),
+    payoutMonth: (doctorId: string, month: string) =>
+        api.get<AdminMonthStatement>(`/admin/consult/settlement/doctors/${doctorId}/months/${month}`).then(data),
+    closePayoutMonth: (doctorId: string, month: string) =>
+        api.post<AdminSettlement>(`/admin/consult/settlement/doctors/${doctorId}/months/${month}/close`).then(data),
+    /** `paidOn` is the IST day of the bank transfer, YYYY-MM-DD. */
+    markPayoutPaid: (doctorId: string, month: string, body: { reference: string; paidOn: string }) =>
+        api.post<AdminSettlement>(`/admin/consult/settlement/doctors/${doctorId}/months/${month}/paid`, body).then(data),
+    /** Signed: positive adds to the payout. One `requestId` per dialog, so a repeat writes one row. */
+    addPayoutAdjustment: (doctorId: string, body: { amountPaise: number; reason: string; requestId: string }) =>
+        api.post<AdminLedgerRow>(`/admin/consult/settlement/doctors/${doctorId}/adjustments`, body).then(data),
+    contracts: (doctorId: string) =>
+        api.get<{ contracts: ContractVersion[] }>(`/admin/consult/settlement/doctors/${doctorId}/contracts`).then(data),
+    /** First contract: now, covering past unsettled consults. Later: from the 1st of next IST month. */
+    setContract: (doctorId: string, body: ContractInput) =>
+        api.put<ContractVersion>(`/admin/consult/settlement/doctors/${doctorId}/contract`, body).then(data),
+    /** Fixes a typo in the contract in force; refused once one of its months is closed. */
+    correctContract: (doctorId: string, body: ContractInput) =>
+        api.put<{ contract: ContractVersion; repriced: number }>(`/admin/consult/settlement/doctors/${doctorId}/contract/current`, body).then(data),
+    settlementSettings: () => api.get<SettlementSettings>('/admin/consult/settlement/settings').then(data),
+    saveSettlementSettings: (body: SettlementSettings) => api.put<SettlementSettings>('/admin/consult/settlement/settings', body).then(data),
     /** Online hours per doctor per IST day; from/to are YYYY-MM-DD, inclusive. */
     presenceHours: (q: { from: string; to: string; doctorId?: string }) =>
         api.get<AdminPresenceHours>('/admin/consult/instant/presence', { params: { from: q.from, to: q.to, doctorId: q.doctorId || undefined } }).then(data),

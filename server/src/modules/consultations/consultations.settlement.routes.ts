@@ -20,8 +20,9 @@ export const settlementAdminRoutes = Router();
 const admin = [authMiddleware, requireSuperAdmin, consultCsrfGuard, rateLimiter(120, 60, 'consult_admin_settlement')] as const;
 const fail = (res: Response, e: unknown) => sendConsultError(res, e, '[ConsultSettlement]');
 
-async function audit(req: AuthRequest, action: string, entity: string, targetId: string, newValue: object, oldValue?: object) {
-    await prisma.adminAuditLog.create({
+/** `db` is the write's own transaction where there is one, so the change and its audit row land together. */
+async function audit(req: AuthRequest, action: string, entity: string, targetId: string, newValue: object, oldValue?: object, db: Pick<typeof prisma, 'adminAuditLog'> = prisma) {
+    await db.adminAuditLog.create({
         data: {
             adminId: req.adminId!,
             adminName: req.adminName || 'Admin',
@@ -104,8 +105,11 @@ settlementAdminRoutes.post('/doctors/:doctorId/adjustments', ...admin, rateLimit
     const p = params(req, res);
     if (!p) return;
     try {
-        const row = await addAdjustment(p.doctorId, req.body, req.adminId!);
-        await audit(req, 'DOCTOR_LEDGER_ADJUSTMENT', 'DoctorProfile', p.doctorId, { entryId: row.id, amountPaise: row.amountPaise, reason: row.note });
+        // Audited in the same transaction, only when the row is new: a repeated request (double click,
+        // retry) returns the same row and is not a second adjustment.
+        const { entry: row } = await addAdjustment(p.doctorId, req.body, req.adminId!, {
+            audit: (tx, e) => audit(req, 'DOCTOR_LEDGER_ADJUSTMENT', 'DoctorProfile', p.doctorId, { entryId: e.id, amountPaise: e.amountPaise, reason: e.note }, undefined, tx),
+        });
         res.json(row);
     } catch (e) { fail(res, e); }
 });
@@ -114,9 +118,10 @@ settlementAdminRoutes.post('/doctors/:doctorId/months/:month/close', ...admin, r
     const p = params(req, res, true);
     if (!p) return;
     try {
-        const { settlement: s, created } = await closeMonth(p.doctorId, p.month, req.adminId!);
-        // A repeated close returns the same row and is not a second close.
-        if (created) await audit(req, 'DOCTOR_MONTH_CLOSE', 'DoctorProfile', p.doctorId, { month: p.month, settlementId: s.id, payablePaise: s.payablePaise, carryOutPaise: s.carryOutPaise });
+        // A repeated close returns the same row and is not a second close; the audit row commits with the close.
+        const { settlement: s } = await closeMonth(p.doctorId, p.month, req.adminId!, {
+            audit: (tx, c) => audit(req, 'DOCTOR_MONTH_CLOSE', 'DoctorProfile', p.doctorId, { month: p.month, settlementId: c.id, payablePaise: c.payablePaise, carryOutPaise: c.carryOutPaise }, undefined, tx),
+        });
         res.json(s);
     } catch (e) { fail(res, e); }
 });
@@ -125,8 +130,10 @@ settlementAdminRoutes.post('/doctors/:doctorId/months/:month/paid', ...admin, ra
     const p = params(req, res, true);
     if (!p) return;
     try {
-        const s = await markMonthPaid(p.doctorId, p.month, req.body, req.adminId!);
-        await audit(req, 'DOCTOR_MONTH_PAID', 'DoctorProfile', p.doctorId, { month: p.month, settlementId: s.id, reference: s.paidReference, paidAt: s.paidAt });
+        // Audited only when the month actually changes to paid, in the same transaction.
+        const s = await markMonthPaid(p.doctorId, p.month, req.body, req.adminId!, {
+            audit: (tx, m) => audit(req, 'DOCTOR_MONTH_PAID', 'DoctorProfile', p.doctorId, { month: p.month, settlementId: m.id, reference: m.paidReference, paidAt: m.paidAt }, undefined, tx),
+        });
         res.json(s);
     } catch (e) { fail(res, e); }
 });

@@ -18,6 +18,7 @@ import {
     LogOut,
     Loader2,
     Ticket,
+    IndianRupee,
     Menu,
     X,
     Home,
@@ -68,6 +69,7 @@ const navItems = [
     { id: 'consult-changes', label: 'Doctor Changes', icon: ClipboardCheck, href: '/super-admin/consult-changes' },
     { id: 'consult-online', label: 'Online Now', icon: Radio, href: '/super-admin/consult-online' },
     { id: 'consult-appointments', label: 'Consult Appointments', icon: CalendarClock, href: '/super-admin/consult-appointments' },
+    { id: 'consult-payouts', label: 'Doctor Payouts', icon: IndianRupee, href: '/super-admin/consult-payouts' },
     { id: 'reviews', label: 'Reviews', icon: Star, href: '/super-admin/reviews' },
     { id: 'audit', label: 'Audit Logs', icon: FileText, href: '/super-admin/audit-logs' },
 ];

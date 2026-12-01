@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ArrowLeft, CalendarOff, Clock, LayoutDashboard, Star, Stethoscope, Users } from 'lucide-react';
+import { ArrowLeft, CalendarOff, Clock, IndianRupee, LayoutDashboard, Star, Stethoscope, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { DocnowLogo } from '@/components/DocnowLogo';
 import { ErrorState, LoadingBlock } from '@/components/consult/States';
@@ -16,9 +16,10 @@ import { cn } from '@/lib/utils';
 
 const TOOLS = [
     { href: '/doctor', label: 'Home', icon: LayoutDashboard },
-    { href: '/doctor/consultations', label: 'Consultations', icon: Stethoscope },
+    { href: '/doctor/consultations', label: 'Consultations', short: 'Consults', icon: Stethoscope },
     { href: '/doctor/patients', label: 'Patients', icon: Users },
     { href: '/doctor/reviews', label: 'Reviews', icon: Star },
+    { href: '/doctor/earnings', label: 'Earnings', icon: IndianRupee },
     { href: '/doctor/availability', label: 'Hours', icon: Clock },
     { href: '/doctor/leave', label: 'Leave', icon: CalendarOff },
 ];
@@ -124,13 +125,14 @@ export default function DoctorLayout({ children }: { children: React.ReactNode }
             </div>
 
             <nav aria-label="Doctor menu" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
-                {approved && TOOLS.map(({ href, label, icon: Icon }) => (
-                    <Link key={href} href={href} aria-current={isActive(href) ? 'page' : undefined}
-                        className={cn('flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-semibold', isActive(href) ? 'text-primary' : 'text-gray-600')}>
-                        <Icon className="h-5 w-5" aria-hidden /> {label}
+                {/* Eight items share a phone's width: the short label keeps them on one line at 360 px. */}
+                {approved && TOOLS.map(({ href, label, short, icon: Icon }) => (
+                    <Link key={href} href={href} aria-current={isActive(href) ? 'page' : undefined} aria-label={short ? label : undefined}
+                        className={cn('flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[11px] font-semibold leading-tight', isActive(href) ? 'text-primary' : 'text-gray-600')}>
+                        <Icon className="h-5 w-5" aria-hidden /> {short ?? label}
                     </Link>
                 ))}
-                <Link href="/" className="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-semibold text-gray-600">
+                <Link href="/" className="flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[11px] font-semibold leading-tight text-gray-600">
                     <ArrowLeft className="h-5 w-5" aria-hidden /> Back to site
                 </Link>
             </nav>
