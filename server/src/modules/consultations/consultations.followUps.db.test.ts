@@ -94,6 +94,28 @@ describeDb('follow-ups (real Postgres)', () => {
             expect(cleared.body).toMatchObject({ followUpOn: null, followUpNote: null });
         });
 
+        it('notes stay editable as an unchanged day nears; a changed day is still checked', async () => {
+            const v = await visit({ status: 'IN_PROGRESS', startsInMinutes: -5 });
+            const prescription = await import('./consultations.prescription');
+            const day = tomorrowIst();
+            await prescription.saveNotes(v.doctor.profile.id, v.c.id, { followUpOn: day, followUpNote: 'BP check' });
+            // On the follow-up day itself the same day is re-sent with an edited advice.
+            const onTheDay = new Date(Date.now() + DAY);
+            await expect(prescription.saveNotes(v.doctor.profile.id, v.c.id, { advice: 'Walk daily', followUpOn: day, followUpNote: 'BP check' }, onTheDay))
+                .resolves.toMatchObject({ advice: 'Walk daily', followUpOn: day });
+            await expect(prescription.saveNotes(v.doctor.profile.id, v.c.id, { followUpOn: followUps.istDay(new Date()) }, onTheDay))
+                .rejects.toMatchObject({ status: 400 });
+        });
+
+        it('keeps a follow-up note only with a day', async () => {
+            const v = await visit({ status: 'IN_PROGRESS', startsInMinutes: -5 });
+            const notes = `/doctor/me/consultations/${v.c.id}/notes`;
+            const alone = await call(doctorApp, 'PUT', notes, v.doctor.user, { advice: 'Rest', followUpNote: 'Review sugar' });
+            expect(alone.body).toMatchObject({ advice: 'Rest', followUpNote: null });
+            await call(doctorApp, 'PUT', notes, v.doctor.user, { followUpOn: tomorrowIst() });
+            expect((await call(doctorApp, 'PUT', notes, v.doctor.user, { followUpNote: 'Review sugar' })).body).toMatchObject({ followUpNote: 'Review sugar' });
+        });
+
         it('another doctor cannot set it', async () => {
             const v = await visit({ status: 'IN_PROGRESS', startsInMinutes: -5 });
             const other = await makeDoctor();
@@ -186,6 +208,16 @@ describeDb('follow-ups (real Postgres)', () => {
                 ['FOLLOW_UP_DUE_2026-12-10', 'push', 'SENT'],
                 ['FOLLOW_UP_DUE_2026-12-10', 'whatsapp', 'SENT'],
             ]);
+        });
+
+        it('reaches every due note across pages, and a later run reads the outbox instead of sending', async () => {
+            const visits = [await due(), await due(), await due(), await due(), await due()];
+            const paged = (now = NOW) => followUps.sendDueFollowUps({ send, pushSend, now, template: 'follow_up_tpl', pageSize: 2 });
+            expect(await paged()).toEqual({ sent: 10, failed: 0 });
+            expect(new Set(whatsapp.map((w) => w.components[1].parameters[0].text))).toEqual(new Set(visits.map((v) => `consult/booking/${v.c.id}?followup=1`)));
+            expect(await paged(new Date(NOW.getTime() + 60_000))).toEqual({ sent: 0, failed: 0 });
+            expect(whatsapp).toHaveLength(5);
+            expect(pushes).toHaveLength(5);
         });
 
         it('retries a failed WhatsApp on the next run without sending the push again', async () => {

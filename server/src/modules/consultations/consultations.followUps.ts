@@ -11,7 +11,7 @@ import { prisma } from '../../db';
 import { logger } from '../../utils/logger';
 import { sendTemplateViaWhatsApp, type WappieTemplateComponent } from '../../services/wappieWhatsApp';
 import { deliverPush, pushDisabled, sendViaExpo, type ExpoSend } from '../../services/expoPush';
-import { claim } from './consultations.notifications';
+import { MAX_ATTEMPTS, claim } from './consultations.notifications';
 import { isSelf } from './consultations.family';
 import { doctorTitle } from './doctors.types';
 import { DoctorError } from './doctors.status';
@@ -29,6 +29,8 @@ const QUIET_UNTIL_HOUR = 8;
 const BOOKED_STATUSES = ['PENDING_PAYMENT', 'CONFIRMED', 'WAITING', 'IN_PROGRESS', 'COMPLETED'] as const;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** Notes read per query by the reminder job. */
+const PAGE = 200;
 
 /** The IST calendar day of an instant, as YYYY-MM-DD. */
 export function istDay(d: Date): string {
@@ -143,8 +145,13 @@ type Row = Prisma.ConsultationNoteGetPayload<{ select: typeof select }>;
 type Send = (mobile: string, template: string, language: string, components: WappieTemplateComponent[]) => Promise<{ id: string }>;
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
-const dayLabel = (day: string) =>
-    new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(dayToDate(day)!);
+const dayFormat = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+/** "Thu, 10 Dec". Built from parts: ICU versions differ on the commas in en-IN. */
+export function dayLabel(day: string): string {
+    const parts = dayFormat.formatToParts(dayToDate(day)!);
+    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
+    return `${part('weekday')}, ${part('day')} ${part('month')}`;
+}
 
 /** WhatsApp body {{1}} booker's name, {{2}} doctor, {{3}} for whom, {{4}} day; link button {{1}} = path. */
 export function followUpWhatsApp(r: Row, day: string): { body: string[]; path: string } {
@@ -156,13 +163,18 @@ export function followUpWhatsApp(r: Row, day: string): { body: string[]; path: s
     };
 }
 
-/** The push to the booker. Generic enough for a lock screen; the note itself stays in the app. */
-export function followUpPush(r: Row, day: string) {
+/**
+ * The push to the booker. Generic enough for a lock screen; the note itself stays in the app.
+ * It normally goes the day before, but a missed window (set late in the evening, a worker outage,
+ * a retry) sends it on the day, so the wording follows the IST day it is sent on.
+ */
+export function followUpPush(r: Row, day: string, now = new Date()) {
     const c = r.consultation;
     const dr = doctorTitle(c.doctor.displayName);
     const self = isSelf(c.patient.relation);
+    const when = day === istDay(now) ? 'today' : 'tomorrow';
     return {
-        title: self ? 'Your follow-up is due tomorrow' : `${firstName(c.patient.name)}'s follow-up is due tomorrow`,
+        title: self ? `Your follow-up is due ${when}` : `${firstName(c.patient.name)}'s follow-up is due ${when}`,
         body: `${dr} asked to see ${self ? 'you' : firstName(c.patient.name)} again on ${dayLabel(day)}. Tap to book.`,
         data: { url: `docnow://consult/follow-up/${c.id}`, channelId: 'reminders' as const, kind: 'FOLLOW_UP_DUE', consultationId: c.id },
         channelId: 'reminders' as const,
@@ -172,7 +184,7 @@ export function followUpPush(r: Row, day: string) {
     };
 }
 
-type Deps = { db?: PrismaClient; now?: Date; send?: Send; pushSend?: ExpoSend; template?: string | null };
+type Deps = { db?: PrismaClient; now?: Date; send?: Send; pushSend?: ExpoSend; template?: string | null; pageSize?: number };
 
 /**
  * Sends the follow-up reminders that are due: WhatsApp when its template is configured, push when
@@ -188,58 +200,80 @@ export async function sendDueFollowUps(deps: Deps = {}) {
     const pushSend = deps.pushSend ?? sendViaExpo;
     if (!template && !pushOn) return { sent: 0, failed: 0 };
 
+    const page = deps.pageSize ?? PAGE;
     const today = istDay(now);
-    const rows = await db.consultationNote.findMany({
-        where: { followUpOn: { gte: dayToDate(today)!, lte: dayToDate(addDays(today, 1))! }, consultation: { status: 'COMPLETED' } },
-        select,
-        take: 500,
-    });
     let sent = 0;
     let failed = 0;
-    for (const r of rows) {
-        const day = r.followUpOn!.toISOString().slice(0, 10);
-        if (!followUpReminderDue(day, now)) continue;
-        const c = r.consultation;
-        if (await bookedFollowUp(db, c, now)) continue;
-        const kind = followUpKey(day);
-        const channels: { channel: 'whatsapp' | 'push'; deliver: () => Promise<string> }[] = [];
-        if (template) {
-            channels.push({
-                channel: 'whatsapp',
-                deliver: async () => {
-                    const { body, path } = followUpWhatsApp(r, day);
-                    const res = await send(c.user.mobile, template, process.env.CONSULT_WA_LANGUAGE || 'en', [
-                        { type: 'body', parameters: body.map((text) => ({ type: 'text', text })) },
-                        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: path }] },
-                    ]);
-                    return res.id;
-                },
-            });
-        }
-        if (pushOn) {
-            const tokens = (await db.pushToken.findMany({ where: { userId: c.userId }, select: { token: true } })).map((t) => t.token);
-            // No phone registered: nothing is claimed, so it still goes if one registers in time.
-            if (tokens.length) {
+    // Pages through every due note in a fixed order, so none is starved, and drops the ones whose
+    // reminders are already out before any per-note query.
+    for (let cursor: string | undefined; ;) {
+        const rows = await db.consultationNote.findMany({
+            where: { followUpOn: { gte: dayToDate(today)!, lte: dayToDate(addDays(today, 1))! }, consultation: { status: 'COMPLETED' } },
+            select: { id: true, ...select },
+            orderBy: { id: 'asc' },
+            take: page,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        if (!rows.length) break;
+        cursor = rows[rows.length - 1]!.id;
+        const outbox = await db.consultationNotification.findMany({
+            where: { consultationId: { in: rows.map((r) => r.consultation.id) }, kind: { startsWith: 'FOLLOW_UP_DUE_' }, recipient: 'patient' },
+            select: { consultationId: true, kind: true, channel: true, status: true, attempts: true },
+        });
+        // Sent, being sent, or out of retries: nothing more to do on that channel.
+        const done = new Set(outbox.filter((n) => n.status !== 'FAILED' || n.attempts >= MAX_ATTEMPTS).map((n) => `${n.consultationId}|${n.kind}|${n.channel}`));
+
+        for (const r of rows) {
+            const day = r.followUpOn!.toISOString().slice(0, 10);
+            if (!followUpReminderDue(day, now)) continue;
+            const c = r.consultation;
+            const kind = followUpKey(day);
+            const open = (channel: 'whatsapp' | 'push') => !done.has(`${c.id}|${kind}|${channel}`);
+            const whatsapp = !!template && open('whatsapp');
+            const push = pushOn && open('push');
+            if (!whatsapp && !push) continue;
+            if (await bookedFollowUp(db, c, now)) continue;
+
+            const channels: { channel: 'whatsapp' | 'push'; deliver: () => Promise<string> }[] = [];
+            if (whatsapp) {
                 channels.push({
-                    channel: 'push',
-                    deliver: async () => (await deliverPush(db, tokens, followUpPush(r, day), pushSend)).ticketIds.join(',').slice(0, 500),
+                    channel: 'whatsapp',
+                    deliver: async () => {
+                        const { body, path } = followUpWhatsApp(r, day);
+                        const res = await send(c.user.mobile, template!, process.env.CONSULT_WA_LANGUAGE || 'en', [
+                            { type: 'body', parameters: body.map((text) => ({ type: 'text', text })) },
+                            { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: path }] },
+                        ]);
+                        return res.id;
+                    },
                 });
             }
-        }
-        for (const { channel, deliver } of channels) {
-            if (!(await claim(db, c.id, kind, 'patient', channel))) continue;
-            const where = { consultationId_kind_recipient_channel: { consultationId: c.id, kind, recipient: 'patient', channel } };
-            try {
-                const providerId = await deliver();
-                await db.consultationNotification.update({ where, data: { status: 'SENT', providerId, lastError: null } });
-                sent++;
-            } catch (e: unknown) {
-                failed++;
-                const error = e instanceof Error ? e.message : String(e);
-                logger.warn({ consultationId: c.id, kind, channel, error }, 'consult_follow_up_reminder_failed');
-                await db.consultationNotification.update({ where, data: { status: 'FAILED', lastError: error.slice(0, 500) } });
+            if (push) {
+                const tokens = (await db.pushToken.findMany({ where: { userId: c.userId }, select: { token: true } })).map((t) => t.token);
+                // No phone registered: nothing is claimed, so it still goes if one registers in time.
+                if (tokens.length) {
+                    channels.push({
+                        channel: 'push',
+                        deliver: async () => (await deliverPush(db, tokens, followUpPush(r, day, now), pushSend)).ticketIds.join(',').slice(0, 500),
+                    });
+                }
+            }
+            for (const { channel, deliver } of channels) {
+                if (!(await claim(db, c.id, kind, 'patient', channel))) continue;
+                const where = { consultationId_kind_recipient_channel: { consultationId: c.id, kind, recipient: 'patient', channel } };
+                try {
+                    const providerId = await deliver();
+                    await db.consultationNotification.update({ where, data: { status: 'SENT', providerId, lastError: null } });
+                    sent++;
+                } catch (e: unknown) {
+                    failed++;
+                    const error = e instanceof Error ? e.message : String(e);
+                    logger.warn({ consultationId: c.id, kind, channel, error }, 'consult_follow_up_reminder_failed');
+                    await db.consultationNotification.update({ where, data: { status: 'FAILED', lastError: error.slice(0, 500) } });
+                }
             }
         }
+        if (rows.length < page) break;
     }
     return { sent, failed };
 }

@@ -37,8 +37,11 @@ export function NotesForm({ consultationId, note, lockedReason, followUpRange }:
     const [form, setForm] = useState<Form>(() => fromNote(note));
     const saved = useRef(JSON.stringify(fromNote(note)));
     const [savedAt, setSavedAt] = useState<string | null>(note?.updatedAt ?? null);
-    // A day was saved at some point: clearing the field must clear it on the server too.
-    const hadDay = useRef(!!note?.followUpOn);
+    // The follow-up day the server holds. Only a changed day is sent (and checked), so an unchanged
+    // day that has come close never blocks saving the other notes; clearing a saved day clears it there.
+    const savedDay = useRef(note?.followUpOn ?? '');
+    // An old "in N days" number, as the server last returned it (a saved day clears it there).
+    const [oldDays, setOldDays] = useState<number | null>(note?.followUpOn ? null : note?.followUpDays ?? null);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const locked = lockedReason !== null;
@@ -47,22 +50,26 @@ export function NotesForm({ consultationId, note, lockedReason, followUpRange }:
         const snapshot = JSON.stringify(form);
         if (locked || saving || (!force && snapshot === saved.current)) return;
         const day = form.followUpOn.trim();
-        if (followUpRange && day && (day < followUpRange.min || day > followUpRange.max)) {
+        const dayChanged = day !== savedDay.current;
+        if (dayChanged && followUpRange && day && (day < followUpRange.min || day > followUpRange.max)) {
             setError(`Pick a follow-up date from ${formatFollowUpDay(followUpRange.min)} to ${formatFollowUpDay(followUpRange.max)}.`);
             return;
         }
         const body: NoteInput = { complaints: form.complaints, findings: form.findings, diagnosis: form.diagnosis, advice: form.advice };
         // No day and none saved before: leave the follow-up alone (an old "in N days" note keeps its number).
-        if (day || hadDay.current) {
+        if (dayChanged) {
             body.followUpOn = day || null;
             body.followUpNote = day ? form.followUpNote : null;
+        } else if (day) {
+            body.followUpNote = form.followUpNote;
         }
         setSaving(true);
         setError(null);
         try {
             const res = await doctorApi.saveNotes(consultationId, body);
             saved.current = snapshot;
-            hadDay.current = !!day;
+            savedDay.current = day;
+            setOldDays(res.followUpDays ?? null);
             setSavedAt(res.updatedAt);
         } catch (e) {
             setError(errorMessage(e));
@@ -93,8 +100,8 @@ export function NotesForm({ consultationId, note, lockedReason, followUpRange }:
                 <label htmlFor="note-followup" className="mb-1 block text-sm font-semibold text-foreground">Follow-up date</label>
                 <input id="note-followup" type="date" min={followUpRange?.min} max={followUpRange?.max} value={form.followUpOn} disabled={locked}
                     onChange={set('followUpOn')} onBlur={() => void save(false)} className={fieldCls} />
-                {!form.followUpOn && note?.followUpDays && !note.followUpOn ? (
-                    <p className="mt-1 text-xs text-muted-foreground">Saved earlier as &quot;in {note.followUpDays} days&quot;. Pick a date to remind the patient.</p>
+                {!form.followUpOn && oldDays ? (
+                    <p className="mt-1 text-xs text-muted-foreground">Saved earlier as &quot;in {oldDays} days&quot;. Pick a date to remind the patient.</p>
                 ) : (
                     <p className="mt-1 text-xs text-muted-foreground">The patient gets a reminder to book with you the day before.</p>
                 )}

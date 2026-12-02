@@ -133,7 +133,7 @@ function BookPage() {
         return () => {
             alive = false;
         };
-    }, [isInitialized, isAuthenticated, doctorId, slotId, router, backToDoctor]);
+    }, [isInitialized, isAuthenticated, doctorId, slotId, router, backToDoctor, wantedPatientId]);
 
     async function pay() {
         if (!slot || !personId || busy) return;

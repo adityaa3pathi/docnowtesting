@@ -122,13 +122,20 @@ export async function saveNotes(doctorId: string, consultationId: string, input:
     if (c.current) throw new DoctorError(409, 'Notes are locked once the prescription is issued');
     const { followUpOn, followUpNote, ...rest } = input;
     const data: typeof rest & { followUpOn?: Date | null; followUpNote?: string | null } = { ...rest };
-    if (followUpOn !== undefined) {
+    const stored = followUpOn !== undefined || followUpNote !== undefined
+        ? (await prisma.consultationNote.findUnique({ where: { consultationId }, select: { followUpOn: true } }))?.followUpOn ?? null
+        : null;
+    const storedDay = stored ? stored.toISOString().slice(0, 10) : null;
+    if (followUpOn !== undefined && followUpOn !== storedDay) {
+        // A new day is checked against today; an unchanged one is not, so notes stay editable as it nears.
         // A day replaces the old "in N days" number; clearing the day clears the note with it.
         data.followUpOn = followUpOn ? checkFollowUpDay(followUpOn, c.startsAt, now) : null;
         data.followUpDays = null;
         if (!followUpOn) data.followUpNote = null;
     }
-    if (followUpNote !== undefined && (followUpOn === undefined || followUpOn)) data.followUpNote = followUpNote || null;
+    // The note belongs to a day: kept only with one (sent now, or already stored).
+    const day = followUpOn !== undefined ? followUpOn : storedDay;
+    if (followUpNote !== undefined && day) data.followUpNote = followUpNote || null;
     const note = await prisma.consultationNote.upsert({
         where: { consultationId },
         update: data,

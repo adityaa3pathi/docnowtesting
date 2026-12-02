@@ -86,12 +86,17 @@ describe('reminder texts', () => {
         expect(followUpWhatsApp(row('Self', 'Ravi Kumar'), '2026-12-10').body[2]).toBe('you');
     });
 
+    it('says "today" when a missed day-before window sends it on the day', () => {
+        expect(followUpPush(row('Mother'), '2026-12-10', ist('2026-12-10T08:00:00')).title).toBe("Kamla's follow-up is due today");
+        expect(followUpPush(row('Self', 'Ravi Kumar'), '2026-12-10', ist('2026-12-09T23:59:00')).title).toBe('Your follow-up is due tomorrow');
+    });
+
     it('push opens the follow-up deep link and keeps the note off the lock screen', () => {
-        const m = followUpPush(row('Mother'), '2026-12-10');
+        const m = followUpPush(row('Mother'), '2026-12-10', ist('2026-12-09T10:00:00'));
         expect(m.title).toBe("Kamla's follow-up is due tomorrow");
         expect(m.body).toBe('Dr. Meera Rao asked to see Kamla again on Thu, 10 Dec. Tap to book.');
         expect(m.body).not.toContain('sugar');
         expect(m.data).toMatchObject({ url: 'docnow://consult/follow-up/c1', channelId: 'reminders', kind: 'FOLLOW_UP_DUE' });
-        expect(followUpPush(row('Self', 'Ravi Kumar'), '2026-12-10').title).toBe('Your follow-up is due tomorrow');
+        expect(followUpPush(row('Self', 'Ravi Kumar'), '2026-12-10', ist('2026-12-09T10:00:00')).title).toBe('Your follow-up is due tomorrow');
     });
 });
