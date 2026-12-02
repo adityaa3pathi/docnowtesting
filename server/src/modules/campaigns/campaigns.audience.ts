@@ -94,7 +94,14 @@ const DAY_MS = 86_400_000;
 const ago = (now: Date, days: number) => new Date(now.getTime() - days * DAY_MS);
 /** Start of an IST calendar day, as a UTC instant. */
 const istStart = (d: string) => new Date(`${d}T00:00:00+05:30`);
-const mobile10 = (m: string) => m.replace(/^(\+?91)/, '');
+/** Drops a +91/91 prefix only when ten digits follow it (9123456789 is already a mobile). */
+export const mobile10 = (m: string) => m.replace(/^(\+?91)(?=\d{10}$)/, '');
+
+/**
+ * A Date as a UTC `timestamp`, the way Prisma stores DateTime. A bare Date parameter is sent as
+ * `timestamptz` and compared through the session time zone, which is 5.5 h off on an IST server.
+ */
+export const ts = (d: Date) => Prisma.sql`(${d}::timestamptz AT TIME ZONE 'UTC')`;
 
 const and = (parts: Prisma.Sql[]) => (parts.length ? Prisma.join(parts, ' AND ') : Prisma.sql`TRUE`);
 const or = (parts: Prisma.Sql[]) => Prisma.sql`(${Prisma.join(parts, ' OR ')})`;
@@ -109,13 +116,14 @@ export function factsWhere(kind: CampaignKind, a: Audience, now: Date): Prisma.S
     if (l) {
         const none = Prisma.sql`f."paidLabOrders" = 0 AND f."paidConsults" = 0`;
         if (l.stage === 'NEW') {
-            w.push(Prisma.sql`(${none} AND f."signedUpAt" >= ${ago(now, l.newWithinDays!)})`);
-            if (l.newAfterDays) w.push(Prisma.sql`f."signedUpAt" <= ${ago(now, l.newAfterDays)}`);
+            w.push(Prisma.sql`(${none} AND f."signedUpAt" >= ${ts(ago(now, l.newWithinDays!))})`);
+            if (l.newAfterDays) w.push(Prisma.sql`f."signedUpAt" <= ${ts(ago(now, l.newAfterDays))}`);
         }
         if (l.stage === 'NEVER') w.push(Prisma.sql`(${none})`);
+        // ONE and REPEAT count lab orders only (roadmap: "exactly 1 paid lab order"); consults are the Service filter.
         if (l.stage === 'ONE') w.push(Prisma.sql`f."paidLabOrders" = 1`);
         if (l.stage === 'REPEAT') w.push(Prisma.sql`f."paidLabOrders" >= 2`);
-        if (l.stage === 'LAPSED') w.push(Prisma.sql`f."lastPaidAt" < ${ago(now, l.lapsedDays!)}`);
+        if (l.stage === 'LAPSED') w.push(Prisma.sql`f."lastPaidAt" < ${ts(ago(now, l.lapsedDays!))}`);
     }
     if (a.service) {
         const lab = Prisma.sql`f."paidLabOrders" > 0`;
@@ -128,9 +136,9 @@ export function factsWhere(kind: CampaignKind, a: Audience, now: Date): Prisma.S
         };
         w.push(or(a.service.map((s) => pick[s])));
     }
-    if (a.checkupDue) w.push(Prisma.sql`f."lastPackageAt" BETWEEN ${ago(now, 396)} AND ${ago(now, 335)}`);
+    if (a.checkupDue) w.push(Prisma.sql`f."lastPackageAt" BETWEEN ${ts(ago(now, 396))} AND ${ts(ago(now, 335))}`);
     if (a.abandonedCart) {
-        w.push(Prisma.sql`(f."cartItems" > 0 AND f."cartActiveAt" BETWEEN ${ago(now, 7)} AND ${new Date(now.getTime() - 2 * 3600_000)}
+        w.push(Prisma.sql`(f."cartItems" > 0 AND f."cartActiveAt" BETWEEN ${ts(ago(now, 7))} AND ${ts(new Date(now.getTime() - 2 * 3600_000))}
             AND (f."lastPaidAt" IS NULL OR f."lastPaidAt" < f."cartActiveAt"))`);
     }
     if (a.walletMinRupees) w.push(Prisma.sql`f."walletPaise" >= ${a.walletMinRupees * 100}`);
@@ -160,10 +168,10 @@ export function factsWhere(kind: CampaignKind, a: Audience, now: Date): Prisma.S
         if (a.source.referral) from.push(Prisma.sql`f."referredSignup"`);
         w.push(or(from));
     }
-    if (a.signedUp?.from) w.push(Prisma.sql`f."signedUpAt" >= ${istStart(a.signedUp.from)}`);
-    if (a.signedUp?.to) w.push(Prisma.sql`f."signedUpAt" < ${new Date(istStart(a.signedUp.to).getTime() + DAY_MS)}`);
+    if (a.signedUp?.from) w.push(Prisma.sql`f."signedUpAt" >= ${ts(istStart(a.signedUp.from))}`);
+    if (a.signedUp?.to) w.push(Prisma.sql`f."signedUpAt" < ${ts(new Date(istStart(a.signedUp.to).getTime() + DAY_MS))}`);
     if (a.mobiles) w.push(Prisma.sql`f."mobile" = ANY(${[...new Set(a.mobiles.map(mobile10))]}::text[])`);
-    if (a.excludeRecentPayers && kind === 'PROMOTIONAL') w.push(Prisma.sql`(f."lastPaidAt" IS NULL OR f."lastPaidAt" < ${ago(now, 7)})`);
+    if (a.excludeRecentPayers && kind === 'PROMOTIONAL') w.push(Prisma.sql`(f."lastPaidAt" IS NULL OR f."lastPaidAt" < ${ts(ago(now, 7))})`);
     return and(w);
 }
 
@@ -171,7 +179,7 @@ export function factsWhere(kind: CampaignKind, a: Audience, now: Date): Prisma.S
 export function tokenWhere(a: Audience, minAppCode: number, now: Date, userCol: Prisma.Sql = Prisma.sql`f."userId"`): Prisma.Sql {
     const w: Prisma.Sql[] = [Prisma.sql`t."userId" = ${userCol}`, Prisma.sql`t."appVersionCode" >= ${Math.max(minAppCode, versionCode(a.app?.minVersion) ?? 0)}`];
     if (a.app?.platforms) w.push(Prisma.sql`t."platform" = ANY(${a.app.platforms}::text[])`);
-    if (a.app?.openedWithinDays) w.push(Prisma.sql`t."lastSeenAt" >= ${ago(now, a.app.openedWithinDays)}`);
+    if (a.app?.openedWithinDays) w.push(Prisma.sql`t."lastSeenAt" >= ${ts(ago(now, a.app.openedWithinDays))}`);
     return Prisma.sql`EXISTS (SELECT 1 FROM "PushToken" t WHERE ${and(w)})`;
 }
 

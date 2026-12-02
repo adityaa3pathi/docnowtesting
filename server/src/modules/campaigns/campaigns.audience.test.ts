@@ -1,6 +1,6 @@
 /** P14 audience rules that need no database: health-data boundary, validation, versions. */
 import { describe, expect, it } from 'vitest';
-import { audienceSchema, countSql, recipientsSql, validateAudience, versionCode } from './campaigns.audience';
+import { audienceSchema, countSql, mobile10, recipientsSql, validateAudience, versionCode } from './campaigns.audience';
 
 const NOW = new Date('2026-12-03T06:30:00Z');
 const full = audienceSchema.parse({
@@ -81,5 +81,14 @@ describe('versionCode', () => {
         expect(versionCode('1.10.2')! > versionCode('1.9.9')!).toBe(true);
         expect(versionCode(null)).toBeNull();
         expect(versionCode('abc')).toBeNull();
+    });
+});
+
+describe('mobile10', () => {
+    it('drops a country code only when ten digits follow', () => {
+        expect(mobile10('+919812345678')).toBe('9812345678');
+        expect(mobile10('919812345678')).toBe('9812345678');
+        expect(mobile10('9123456789')).toBe('9123456789');
+        expect(mobile10('9876543210')).toBe('9876543210');
     });
 });

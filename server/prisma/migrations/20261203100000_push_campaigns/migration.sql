@@ -72,6 +72,8 @@ CREATE TABLE "PincodeCity" (
     "district" TEXT,
     "state" TEXT,
     "found" BOOLEAN NOT NULL,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "retryAt" TIMESTAMP(3),
     "fetchedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "PincodeCity_pkey" PRIMARY KEY ("pincode")
@@ -156,6 +158,9 @@ CREATE INDEX "UserMarketingFacts_city_idx" ON "UserMarketingFacts"("city");
 
 -- CreateIndex
 CREATE INDEX "UserMarketingFacts_pincode_idx" ON "UserMarketingFacts"("pincode");
+
+-- CreateIndex
+CREATE INDEX "PincodeCity_retryAt_idx" ON "PincodeCity"("retryAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "SavedAudience_name_key" ON "SavedAudience"("name");

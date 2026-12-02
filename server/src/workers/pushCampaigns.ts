@@ -33,11 +33,15 @@ async function locked(key: string, seconds: number, job: () => Promise<void>) {
     }
 }
 
+/** Each step runs even when an earlier one failed. Facts first, so new pincodes get a city in the same run. */
 export async function runMarketingRefresh() {
-    const cities = await fillPincodeCities();
-    const facts = await refreshMarketingFacts();
-    const receipts = await checkPushReceipts();
-    logger.info({ cities, facts, receipts }, 'push_campaign_refresh_run');
+    const step = async <T>(name: string, job: () => Promise<T>) => {
+        try { return await job(); } catch (err) { logAlert(`push_campaign_${name}_failed`, { error: err }); return null; }
+    };
+    const facts = await step('facts', () => refreshMarketingFacts());
+    const cities = await step('cities', () => fillPincodeCities());
+    const receipts = await step('receipts', () => checkPushReceipts());
+    logger.info({ facts, cities, receipts }, 'push_campaign_refresh_run');
 }
 
 export function startPushCampaigns() {
@@ -51,10 +55,6 @@ export function startPushCampaigns() {
         }
     }));
     cron.schedule('7-59/15 * * * *', () => locked('push-campaigns:refresh', 14 * 60, async () => {
-        try {
-            await runMarketingRefresh();
-        } catch (err) {
-            logAlert('push_campaign_refresh_failed', { error: err });
-        }
+        await runMarketingRefresh();
     }));
 }

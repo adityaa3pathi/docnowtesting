@@ -14,20 +14,27 @@ import { PrismaClient, PushCampaign } from '@prisma/client';
 import { prisma } from '../../db';
 import { logger } from '../../utils/logger';
 import { ExpoMessage, ExpoSend, ExpoTicket, pushDisabled, sendViaExpo } from '../../services/expoPush';
-import { Audience, audienceSchema, recipientsSql, versionCode } from './campaigns.audience';
+import { Audience, audienceSchema, recipientsSql, ts, versionCode } from './campaigns.audience';
 import { CampaignSettings, campaignSettings, inQuietHours, istDayStart, linkUrl, minAppCode } from './campaigns.config';
 
 export const BATCH_SIZE = 500;
 export const EXPO_CHUNK = 100;
 /** A row claimed this long ago whose send never finished was interrupted (the process died). */
 const STALE_CLAIM_MS = 10 * 60_000;
-/** One run stops starting new batches after this long, so it fits in the minute. */
+/** One run stops claiming new batches after this long, so it fits in the minute. */
 const RUN_BUDGET_MS = 40_000;
+/**
+ * No Expo request starts after this point of a run. Each request can take its 10 s timeout, so a run
+ * ends before the 55 s worker lock expires and two runs never overlap (they would both pass the cap).
+ */
+const SEND_DEADLINE_MS = 44_000;
 
 type Deps = { db?: PrismaClient; now?: () => Date; send?: ExpoSend; settings?: CampaignSettings };
 type Clock = () => Date;
 
 export class RateLimited extends Error {}
+/** The run's time is up: unsent rows of the batch were released for the next run. */
+export class OutOfTime extends Error {}
 
 export function campaignMessage(c: Pick<PushCampaign, 'kind' | 'title' | 'body' | 'link' | 'id' | 'expiresAt'>, now: Date, deliveryId?: string): Omit<ExpoMessage, 'to'> {
     const channelId = c.kind === 'PROMOTIONAL' ? 'offers' : 'updates';
@@ -46,7 +53,13 @@ export function campaignMessage(c: Pick<PushCampaign, 'kind' | 'title' | 'body' 
 
 /** Moves due campaigns to SENDING with their snapshot. Returns how many started. */
 export async function startDueCampaigns(db: PrismaClient, settings: CampaignSettings, now: Date): Promise<number> {
-    const due = await db.pushCampaign.findMany({ where: { status: 'SCHEDULED', scheduledFor: { lte: now } }, orderBy: { scheduledFor: 'asc' }, take: 10 });
+    // During quiet hours offers wait, so only service updates (and offers past expiry, to close them) are picked.
+    const quiet = inQuietHours(settings, now);
+    const due = await db.pushCampaign.findMany({
+        where: { status: 'SCHEDULED', scheduledFor: { lte: now }, ...(quiet ? { OR: [{ kind: 'SERVICE' }, { expiresAt: { lte: now } }] } : {}) },
+        orderBy: { scheduledFor: 'asc' },
+        take: 10,
+    });
     let started = 0;
     for (const c of due) {
         if (c.expiresAt <= now) {
@@ -54,7 +67,7 @@ export async function startDueCampaigns(db: PrismaClient, settings: CampaignSett
             continue;
         }
         // Offers wait for quiet hours to end; the snapshot is taken when they really start.
-        if (c.kind === 'PROMOTIONAL' && inQuietHours(settings, now)) continue;
+        if (c.kind === 'PROMOTIONAL' && quiet) continue;
         const audience = audienceSchema.parse(c.audience) as Audience;
         await db.$transaction(async (tx) => {
             const moved = await tx.pushCampaign.updateMany({ where: { id: c.id, status: 'SCHEDULED' }, data: { status: 'SENDING', startedAt: now } });
@@ -62,7 +75,7 @@ export async function startDueCampaigns(db: PrismaClient, settings: CampaignSett
             const recipients = recipientsSql({ kind: c.kind, audience, minAppCode: minAppCode(settings), now });
             const n = await tx.$executeRaw`
                 INSERT INTO "PushCampaignDelivery" ("id", "campaignId", "userId", "status", "createdAt")
-                SELECT gen_random_uuid()::text, ${c.id}, r."userId", 'QUEUED', ${now} FROM (${recipients}) r
+                SELECT gen_random_uuid()::text, ${c.id}, r."userId", 'QUEUED', ${ts(now)} FROM (${recipients}) r
                 ON CONFLICT ("campaignId", "userId") DO NOTHING`;
             await tx.pushCampaign.update({ where: { id: c.id }, data: { recipientCount: n } });
             started++;
@@ -75,7 +88,7 @@ type Claimed = { id: string; userId: string };
 
 async function claimBatch(db: PrismaClient, campaignId: string, now: Date): Promise<Claimed[]> {
     return db.$queryRaw<Claimed[]>`
-        UPDATE "PushCampaignDelivery" d SET "claimedAt" = ${now}
+        UPDATE "PushCampaignDelivery" d SET "claimedAt" = ${ts(now)}
         WHERE d."id" IN (
             SELECT "id" FROM "PushCampaignDelivery"
             WHERE "campaignId" = ${campaignId} AND "status" = 'QUEUED' AND "claimedAt" IS NULL
@@ -88,24 +101,42 @@ async function skipRemaining(db: PrismaClient, campaignId: string, reason: strin
     await db.pushCampaignDelivery.updateMany({ where: { campaignId, status: 'QUEUED', claimedAt: null }, data: { status: 'SKIPPED', skipReason: reason } });
 }
 
+/**
+ * People who paid in the last 7 days, read from the live payment columns at send time: the facts
+ * table can be up to 15 minutes old, and a fresh discount right after paying full price brings
+ * complaints. Reads only payment status and times, never what was bought.
+ */
+async function recentPayers(db: PrismaClient, userIds: string[], now: Date): Promise<Set<string>> {
+    const since = new Date(now.getTime() - 7 * 86_400_000);
+    const rows = await db.$queryRaw<{ userId: string }[]>`
+        SELECT b."userId" FROM "Booking" b
+        WHERE b."userId" = ANY(${userIds}::text[]) AND (b."paymentStatus" IN ('PAID', 'CONFIRMED') OR b."collectedAt" IS NOT NULL)
+          AND coalesce(b."collectedAt", b."paidAt", b."createdAt") >= ${ts(since)}
+        UNION
+        SELECT c."userId" FROM "Consultation" c
+        WHERE c."userId" = ANY(${userIds}::text[]) AND c."createdAt" >= ${ts(since)}
+          AND c."status" IN ('CONFIRMED', 'RESCHEDULED', 'WAITING', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW_PATIENT')`;
+    return new Set(rows.map((r) => r.userId));
+}
+
 /** Offers each person already got today (IST) and in the last 7 days. */
 async function capCounts(db: PrismaClient, userIds: string[], now: Date) {
     const rows = await db.$queryRaw<{ userId: string; today: number; week: number }[]>`
         SELECT d."userId",
-               count(*) FILTER (WHERE d."sentAt" >= ${istDayStart(now)})::int AS "today",
+               count(*) FILTER (WHERE d."sentAt" >= ${ts(istDayStart(now))})::int AS "today",
                count(*)::int AS "week"
         FROM "PushCampaignDelivery" d JOIN "PushCampaign" c ON c."id" = d."campaignId"
         WHERE d."userId" = ANY(${userIds}::text[]) AND d."status" = 'SENT' AND c."kind" = 'PROMOTIONAL'
-          AND d."sentAt" >= ${new Date(now.getTime() - 7 * 86_400_000)}
+          AND d."sentAt" >= ${ts(new Date(now.getTime() - 7 * 86_400_000))}
         GROUP BY d."userId"`;
     return new Map(rows.map((r) => [r.userId, r]));
 }
 
 /** Sends one claimed batch. Throws RateLimited after releasing unsent rows. */
-async function sendBatch(db: PrismaClient, c: PushCampaign, batch: Claimed[], settings: CampaignSettings, now: Date, send: ExpoSend) {
+async function sendBatch(db: PrismaClient, c: PushCampaign, batch: Claimed[], settings: CampaignSettings, now: Date, send: ExpoSend, deadline: number) {
     const audience = audienceSchema.parse(c.audience) as Audience;
     const ids = batch.map((b) => b.userId);
-    const [users, prefs, tokens, caps] = await Promise.all([
+    const [users, prefs, tokens, caps, paid] = await Promise.all([
         db.user.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, deletedAt: true, role: true } }),
         db.notificationPreference.findMany({ where: { userId: { in: ids } }, select: { userId: true, promotionalOptIn: true, updatesOn: true } }),
         db.pushToken.findMany({
@@ -118,6 +149,7 @@ async function sendBatch(db: PrismaClient, c: PushCampaign, batch: Claimed[], se
             select: { userId: true, token: true },
         }),
         c.kind === 'PROMOTIONAL' ? capCounts(db, ids, now) : Promise.resolve(new Map<string, { today: number; week: number }>()),
+        c.kind === 'PROMOTIONAL' && audience.excludeRecentPayers ? recentPayers(db, ids, now) : Promise.resolve(new Set<string>()),
     ]);
     const userById = new Map(users.map((u) => [u.id, u]));
     const prefById = new Map(prefs.map((p) => [p.userId, p]));
@@ -136,6 +168,7 @@ async function sendBatch(db: PrismaClient, c: PushCampaign, batch: Claimed[], se
         else if (c.kind === 'PROMOTIONAL' ? !pref?.promotionalOptIn : pref?.updatesOn === false) skip(b.id, 'OPTED_OUT');
         else if (!tokensByUser.get(b.userId)?.length) skip(b.id, 'NO_APP');
         else if (cap && (cap.today >= settings.dailyCap || cap.week >= settings.weeklyCap)) skip(b.id, 'CAPPED');
+        else if (paid.has(b.userId)) skip(b.id, 'RECENTLY_PAID');
         else for (const token of tokensByUser.get(b.userId)!) outgoing.push({ deliveryId: b.id, token });
     }
     for (const [reason, rows] of skips) {
@@ -147,6 +180,12 @@ async function sendBatch(db: PrismaClient, c: PushCampaign, batch: Claimed[], se
     const dead: string[] = [];
     for (let i = 0; i < outgoing.length; i += EXPO_CHUNK) {
         const chunk = outgoing.slice(i, i + EXPO_CHUNK);
+        if (Date.now() > deadline) {
+            const unsent = [...new Set(outgoing.slice(i).map((o) => o.deliveryId))].filter((d) => !attempted.has(d));
+            await finishBatch(db, okTickets, attempted, dead, now);
+            await db.pushCampaignDelivery.updateMany({ where: { id: { in: unsent } }, data: { claimedAt: null } });
+            throw new OutOfTime('Sender run out of time');
+        }
         let tickets: ExpoTicket[];
         try {
             tickets = await send(chunk.map((o) => ({ to: o.token, ...campaignMessage(c, now, o.deliveryId) }) as ExpoMessage));
@@ -186,7 +225,7 @@ async function finishBatch(db: PrismaClient, okTickets: Map<string, string[]>, a
     if (okTickets.size) {
         const rows = JSON.stringify([...okTickets].map(([id, t]) => ({ id, t })));
         await db.$executeRaw`
-            UPDATE "PushCampaignDelivery" d SET "status" = 'SENT', "sentAt" = ${now},
+            UPDATE "PushCampaignDelivery" d SET "status" = 'SENT', "sentAt" = ${ts(now)},
                 "ticketIds" = ARRAY(SELECT jsonb_array_elements_text(x.t))
             FROM jsonb_to_recordset(${rows}::jsonb) AS x(id text, t jsonb)
             WHERE d."id" = x.id`;
@@ -235,9 +274,10 @@ export async function runCampaignSender(deps: Deps = {}) {
             const batch = await claimBatch(db, c.id, clock());
             if (!batch.length) break;
             try {
-                await sendBatch(db, c, batch, settings, clock(), send);
+                await sendBatch(db, c, batch, settings, clock(), send, began + SEND_DEADLINE_MS);
             } catch (e) {
                 if (e instanceof RateLimited) { result.rateLimited = true; return result; }
+                if (e instanceof OutOfTime) return result;
                 throw e;
             }
         }

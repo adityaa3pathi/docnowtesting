@@ -1815,14 +1815,19 @@ model UserMarketingFacts {
   @@index([pincode])
 }
 
-// Pincode → city, looked up once per pincode with Google Geocoding.
+// Pincode → city, looked up once per pincode with Google Geocoding. A failed call is retried
+// with backoff (`retryAt`); after 5 failures, or when Google has no match, it stays not found.
 model PincodeCity {
-  pincode   String   @id
+  pincode   String    @id
   city      String?
   district  String?
   state     String?
   found     Boolean
-  fetchedAt DateTime @default(now())
+  attempts  Int       @default(0)
+  retryAt   DateTime?
+  fetchedAt DateTime  @default(now())
+
+  @@index([retryAt])
 }
 
 // A named filter set; recounted each time it is used.
@@ -1892,7 +1897,7 @@ model PushCampaignDelivery {
   campaignId    String
   userId        String
   status        PushDeliveryStatus @default(QUEUED)
-  skipReason    String? // OPTED_OUT | NO_APP | CAPPED | INACTIVE | CANCELLED | EXPIRED | INTERRUPTED
+  skipReason    String? // OPTED_OUT | NO_APP | CAPPED | RECENTLY_PAID | INACTIVE | CANCELLED | EXPIRED | INTERRUPTED | REJECTED | SEND_ERROR
   claimedAt     DateTime? // set when a sender run takes the row; a claimed row is never sent again
   ticketIds     String[]           @default([])
   sentAt        DateTime?

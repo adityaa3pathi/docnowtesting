@@ -98,8 +98,9 @@ export async function updateDraft(id: string, input: z.infer<typeof draftEditSch
     if (input.expiresAt) checkExpiry(input.expiresAt, now);
     if (input.link) await checkLink(input.link, db);
     const textChanged = (['title', 'body', 'link', 'kind'] as const).some((k) => input[k] !== undefined && input[k] !== c[k]);
-    return db.pushCampaign.update({
-        where: { id },
+    // Only while it is still the draft we checked: a schedule in between must not get untested text.
+    const saved = await db.pushCampaign.updateMany({
+        where: { id, status: 'DRAFT', textVersion: c.textVersion },
         data: {
             ...(input.name !== undefined ? { name: input.name } : {}),
             ...(input.title !== undefined ? { title: input.title } : {}),
@@ -112,6 +113,8 @@ export async function updateDraft(id: string, input: z.infer<typeof draftEditSch
             ...(textChanged ? { textVersion: { increment: 1 } } : {}),
         },
     });
+    if (!saved.count) throw new CampaignError('The campaign was scheduled or changed meanwhile. Reload it.', 409);
+    return load(id, db);
 }
 
 export async function deleteDraft(id: string, db: Db = prisma) {

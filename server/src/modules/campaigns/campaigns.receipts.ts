@@ -46,7 +46,8 @@ export async function checkPushReceipts(deps: Deps = {}) {
         }
         if (okIds.length) await db.pushTicket.updateMany({ where: { id: { in: okIds } }, data: { checkedAt: now, status: 'ok' } });
         for (const [code, ids] of errors) {
-            await db.pushTicket.updateMany({ where: { id: { in: ids } }, data: { checkedAt: now, status: code === 'UNKNOWN' ? null : 'error', error: code } });
+            // No receipt from Expo says nothing about delivery: keep it neither ok nor an error.
+            await db.pushTicket.updateMany({ where: { id: { in: ids } }, data: code === 'UNKNOWN' ? { checkedAt: now } : { checkedAt: now, status: 'error', error: code } });
             if (code === 'MessageTooBig' || code === 'InvalidCredentials' || code === 'MessageRateExceeded') {
                 logger.warn({ code, count: ids.length }, 'push_receipt_error');
             }

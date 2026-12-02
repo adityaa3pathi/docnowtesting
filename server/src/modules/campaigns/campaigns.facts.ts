@@ -11,6 +11,7 @@
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../../db';
+import { ts } from './campaigns.audience';
 import { lookupPincodeCity, PincodeCityResult } from '../../utils/geocoding';
 import { logger } from '../../utils/logger';
 
@@ -48,7 +49,7 @@ export async function refreshMarketingFacts(opts: { db?: PrismaClient; userIds?:
             FROM "PromoRedemption" r WHERE TRUE ${scope(Prisma.sql`r."userId"`)} GROUP BY r."userId"
         ), fam AS (
             SELECT p."userId", count(*)::int AS n,
-                   bool_or(coalesce(date_part('year', age(${now}::timestamp, p."dob"))::int, p."age") >= 60) AS sixty
+                   bool_or(coalesce(date_part('year', age(${ts(now)}, p."dob"))::int, p."age") >= 60) AS sixty
             FROM "Patient" p WHERE lower(p."relation") <> 'self' ${scope(Prisma.sql`p."userId"`)} GROUP BY p."userId"
         ), self_patient AS (
             SELECT DISTINCT ON (p."userId") p."userId", p."age", p."dob", p."gender"
@@ -79,7 +80,7 @@ export async function refreshMarketingFacts(opts: { db?: PrismaClient; userIds?:
                    EXISTS (SELECT 1 FROM "User" r WHERE r."referredById" = u."id") AS "hasReferred",
                    coalesce(fam.n, 0) AS "familyCount",
                    coalesce(fam.sixty, false) AS "hasFamily60",
-                   coalesce(date_part('year', age(${now}::timestamp, coalesce(u."dob", sp."dob")))::int, u."age", sp."age") AS years,
+                   coalesce(date_part('year', age(${ts(now)}, coalesce(u."dob", sp."dob")))::int, u."age", sp."age") AS years,
                    upper(left(trim(coalesce(nullif(u."gender", ''), sp."gender", '')), 1)) AS g,
                    coalesce(last_pin.pin, addr_pin.pin) AS "pincode",
                    coalesce(camps.ids, '{}') AS "campIds",
@@ -108,7 +109,7 @@ export async function refreshMarketingFacts(opts: { db?: PrismaClient; userIds?:
             CASE WHEN f.years BETWEEN 18 AND 29 THEN '18-29' WHEN f.years BETWEEN 30 AND 44 THEN '30-44'
                  WHEN f.years BETWEEN 45 AND 59 THEN '45-59' WHEN f.years >= 60 THEN '60+' END,
             CASE f.g WHEN 'M' THEN 'MALE' WHEN 'F' THEN 'FEMALE' WHEN 'O' THEN 'OTHER' END,
-            f."pincode", pc."city", f."campIds", f."fromManager", f."referredSignup", ${now}
+            f."pincode", pc."city", f."campIds", f."fromManager", f."referredSignup", ${ts(now)}
         FROM facts f LEFT JOIN "PincodeCity" pc ON pc."pincode" = f."pincode" AND pc."found"
         ON CONFLICT ("userId") DO UPDATE SET
             "mobile" = EXCLUDED."mobile", "role" = EXCLUDED."role", "active" = EXCLUDED."active", "signedUpAt" = EXCLUDED."signedUpAt",
@@ -135,23 +136,37 @@ export function kickMarketingFacts(userId: string) {
 
 export type PincodeLookup = (pincode: string) => Promise<PincodeCityResult | 'ERROR'>;
 
+export const PINCODE_MAX_ATTEMPTS = 5;
+
 /**
- * Looks up cities for pincodes in the facts that have no "PincodeCity" row yet, at most `limit` per run
- * (one Google call each, cached for good). A failed call writes nothing, so it is tried again next run.
+ * Looks up cities for pincodes in the facts that have no city yet, at most `limit` per run (one Google
+ * call each, cached for good). New pincodes go first, then failed ones whose backoff is over
+ * (1, 2, 4, 8 hours); after 5 failures a pincode stays without a city, so it can't block the queue.
  */
-export async function fillPincodeCities(opts: { db?: PrismaClient; lookup?: PincodeLookup; limit?: number } = {}) {
+export async function fillPincodeCities(opts: { db?: PrismaClient; lookup?: PincodeLookup; limit?: number; now?: Date } = {}) {
     const db = opts.db ?? prisma;
     const lookup = opts.lookup ?? lookupPincodeCity;
-    const rows = await db.$queryRaw<{ pincode: string }[]>`
-        SELECT DISTINCT f."pincode" FROM "UserMarketingFacts" f
-        WHERE f."pincode" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "PincodeCity" pc WHERE pc."pincode" = f."pincode")
+    const now = opts.now ?? new Date();
+    const rows = await db.$queryRaw<{ pincode: string; attempts: number }[]>`
+        SELECT p."pincode", coalesce(pc."attempts", 0) AS "attempts"
+        FROM (SELECT DISTINCT f."pincode" FROM "UserMarketingFacts" f WHERE f."pincode" IS NOT NULL) p
+        LEFT JOIN "PincodeCity" pc ON pc."pincode" = p."pincode"
+        WHERE pc."pincode" IS NULL OR (pc."retryAt" IS NOT NULL AND pc."retryAt" <= ${ts(now)})
+        ORDER BY pc."retryAt" NULLS FIRST
         LIMIT ${opts.limit ?? 50}`;
     let found = 0;
     let failed = 0;
-    for (const { pincode } of rows) {
+    for (const { pincode, attempts } of rows) {
         const r = await lookup(pincode);
-        if (r === 'ERROR') { failed++; continue; }
-        await db.pincodeCity.upsert({ where: { pincode }, update: {}, create: { pincode, found: !!r, city: r?.city ?? null, district: r?.district ?? null, state: r?.state ?? null } });
+        if (r === 'ERROR') {
+            failed++;
+            const tries = attempts + 1;
+            const retryAt = tries >= PINCODE_MAX_ATTEMPTS ? null : new Date(now.getTime() + 2 ** (tries - 1) * 3600_000);
+            await db.pincodeCity.upsert({ where: { pincode }, update: { attempts: tries, retryAt, fetchedAt: now }, create: { pincode, found: false, attempts: tries, retryAt, fetchedAt: now } });
+            continue;
+        }
+        const data = { found: !!r, city: r?.city ?? null, district: r?.district ?? null, state: r?.state ?? null, retryAt: null, fetchedAt: now };
+        await db.pincodeCity.upsert({ where: { pincode }, update: data, create: { pincode, ...data } });
         if (r) found++;
     }
     if (rows.length) {

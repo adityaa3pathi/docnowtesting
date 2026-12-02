@@ -143,15 +143,21 @@ describeDb('push campaigns (real Postgres)', () => {
             expect(await testDb.userMarketingFacts.count({ where: { userId: u.id } })).toBe(0);
         });
 
-        it('looks a pincode up once, and tries a failed lookup again later', async () => {
+        it('looks a pincode up once, retries a failed lookup with backoff, then gives up', async () => {
             const a = await person({ facts: { pincode: '110001' } });
             const b = await person({ facts: { pincode: '999999' } });
             const calls: string[] = [];
             const lookup = async (p: string) => { calls.push(p); return p === '110001' ? { city: 'New Delhi', district: 'Central Delhi', state: 'Delhi' } : ('ERROR' as const); };
-            expect(await facts.fillPincodeCities({ db: testDb, lookup })).toMatchObject({ looked: 2, found: 1, failed: 1 });
+            const fill = (at: Date) => facts.fillPincodeCities({ db: testDb, lookup, now: at });
+            expect(await fill(NOON)).toMatchObject({ looked: 2, found: 1, failed: 1 });
             expect((await testDb.userMarketingFacts.findUniqueOrThrow({ where: { userId: a.id } })).city).toBe('New Delhi');
-            await facts.fillPincodeCities({ db: testDb, lookup });
-            expect(calls.sort()).toEqual(['110001', '999999', '999999']);
+            // Not again within the hour; again after it.
+            await fill(new Date(NOON.getTime() + 30 * 60_000));
+            expect(calls.sort()).toEqual(['110001', '999999']);
+            let at = NOON.getTime();
+            for (let i = 0; i < 10; i++) { at += 9 * 3600_000; await fill(new Date(at)); }
+            expect(calls.filter((c) => c === '999999')).toHaveLength(facts.PINCODE_MAX_ATTEMPTS);
+            expect(await testDb.pincodeCity.findUniqueOrThrow({ where: { pincode: '999999' } })).toMatchObject({ found: false, attempts: 5, retryAt: null });
             expect((await testDb.userMarketingFacts.findUniqueOrThrow({ where: { userId: b.id } })).city).toBeNull();
         });
     });
@@ -168,6 +174,15 @@ describeDb('push campaigns (real Postgres)', () => {
             expect(await service.countAudience('SERVICE', { mobiles }, NOON, testDb)).toEqual({ matching: 4, withApp: 2, reachable: 2 });
             await testDb.notificationPreference.update({ where: { userId: no.id }, data: { updatesOn: false } });
             expect((await service.countAudience('SERVICE', { mobiles }, NOON, testDb)).reachable).toBe(1);
+        });
+
+        it('compares times to the hour whatever the database time zone (abandoned cart: 2 h to 7 days)', async () => {
+            const h = 3600_000;
+            const recent = await person({ facts: { cartItems: 2, cartActiveAt: new Date(NOON.getTime() - 1 * h) } });
+            const due = await person({ facts: { cartItems: 2, cartActiveAt: new Date(NOON.getTime() - 3 * h) } });
+            const old = await person({ facts: { cartItems: 2, cartActiveAt: new Date(NOON.getTime() - 8 * 24 * h) } });
+            const r = await testDb.$queryRaw<{ userId: string }[]>(audienceMod.recipientsSql({ kind: 'SERVICE', audience: audienceMod.audienceSchema.parse({ abandonedCart: true, mobiles: [recent, due, old].map((u) => u.mobile) }), minAppCode: 0, now: NOON }));
+            expect(r.map((x) => x.userId)).toEqual([due.id]);
         });
 
         it('leaves out people who paid in the last 7 days unless switched off', async () => {
@@ -271,6 +286,42 @@ describeDb('push campaigns (real Postgres)', () => {
             await run(expo.send, ist('2026-12-04T09:00:00'));
             expect((await testDb.pushCampaign.findUniqueOrThrow({ where: { id: offer.id } })).status).toBe('SENT');
             expect(expo.sent.map((m) => m.channelId)).toEqual(['updates', 'offers']);
+        });
+
+        it('lets service updates through at night even behind 10 waiting offers', async () => {
+            const u = await person({ offers: true });
+            for (let i = 0; i < 10; i++) await scheduled([u.mobile], { at: new Date(NIGHT.getTime() - (i + 1) * 60_000) });
+            const update = await scheduled([u.mobile], { kind: 'SERVICE', at: NIGHT });
+            await run(fakeExpo().send, NIGHT);
+            expect((await testDb.pushCampaign.findUniqueOrThrow({ where: { id: update.id } })).status).toBe('SENT');
+        });
+
+        it('skips someone who paid in the last 7 days even before the facts catch up', async () => {
+            const u = await person({ offers: true });
+            await testDb.booking.create({ data: { userId: u.id, status: 'BOOKED', slotDate: '2026-12-02', slotTime: '08:00', totalAmount: 900, paymentStatus: 'CONFIRMED', paidAt: new Date(NOON.getTime() - 86_400_000) } });
+            const c = await scheduled([u.mobile]);
+            const expo = fakeExpo();
+            await run(expo.send);
+            expect(expo.sent).toHaveLength(0);
+            expect((await deliveries(c.id))[0]).toMatchObject({ status: 'SKIPPED', skipReason: 'RECENTLY_PAID' });
+            // Switched off for this campaign: it goes.
+            const d = await scheduled([u.mobile], { audience: { excludeRecentPayers: false }, at: new Date(NOON.getTime() + 60_000) });
+            await run(expo.send, new Date(NOON.getTime() + 60_000));
+            expect((await deliveries(d.id))[0].status).toBe('SENT');
+        });
+
+        it('refuses an edit that lands after the draft was scheduled', async () => {
+            const admin = await makeUser('SUPER_ADMIN');
+            const u = await person({ offers: true });
+            const c = await testDb.pushCampaign.create({ data: { name: 'Race', kind: 'PROMOTIONAL', title: 'Tested', body: 'Tested text', link: 'home', audience: { mobiles: [u.mobile] }, expiresAt: IN_A_WEEK, createdById: admin.id, textVersion: 1, testedVersion: 1 } });
+            const draftCopy = await testDb.pushCampaign.findUniqueOrThrow({ where: { id: c.id } });
+            await service.scheduleCampaign(c.id, { confirmCount: 1 }, admin.id, NOON, testDb);
+            // The edit read the campaign while it was still a draft.
+            const stale = new Proxy(testDb, { get: (t, k) => k === 'pushCampaign'
+                ? new Proxy(t.pushCampaign, { get: (d, m) => (m === 'findUnique' ? async () => draftCopy : (d as any)[m].bind(d)) })
+                : (t as any)[k] });
+            await expect(service.updateDraft(c.id, { title: 'Untested' }, NOON, stale)).rejects.toMatchObject({ status: 409 });
+            expect(await testDb.pushCampaign.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ status: 'SCHEDULED', title: 'Tested', textVersion: 1 });
         });
 
         it('never resends a row claimed by a run that died, and closes it later', async () => {
