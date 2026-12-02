@@ -15,6 +15,7 @@ import { createSignedToken, verifySignedToken } from '../../services/signedToken
 import { resolveOrCreateSelfPatient } from '../../utils/patientValidation';
 import type { ConsultationStatus } from './consultations.types';
 import { medicineSchema } from './consultations.medicine';
+import { checkFollowUpDay, followUpRange, noteOut } from './consultations.followUps';
 
 const WRITABLE: ConsultationStatus[] = ['IN_PROGRESS', 'COMPLETED'];
 
@@ -25,7 +26,10 @@ export const noteSchema = z.object({
     findings: text(2000),
     diagnosis: text(1000),
     advice: text(2000),
+    // Old clients still send a number of days; new ones send a day (YYYY-MM-DD, IST) and a note.
     followUpDays: z.number().int().min(1).max(365).nullable().optional(),
+    followUpOn: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date for the follow-up').nullable().optional(),
+    followUpNote: z.string().trim().max(300).nullable().optional(),
 });
 
 export const prescriptionSchema = z.object({
@@ -89,9 +93,12 @@ export async function getDoctorRecord(doctorId: string, consultationId: string) 
     const documents = await attachmentsFor(c.id);
     const voided = prescriptions.filter((p) => p.voidedAt);
     const forFamily = !isSelf(c.patient.relation);
-    const { instantRequest, ...fields } = rest;
+    const { instantRequest, note, ...fields } = rest;
     return {
         ...fields,
+        note: note && noteOut(note),
+        // The days the follow-up date picker allows (IST, YYYY-MM-DD).
+        followUpRange: followUpRange(c.startsAt, new Date()),
         instantReason: instantRequest?.reason ?? null,
         // Family bookings: who booked and whether they are joining to assist (never their contact details).
         caregiver: forFamily ? { name: user.name || 'Family member', relation: c.patient.relation, coJoining: c.isCaregiverJoined, joinedAt: c.caregiverJoinedAt } : null,
@@ -110,9 +117,18 @@ export async function getDoctorRecord(doctorId: string, consultationId: string) 
     };
 }
 
-export async function saveNotes(doctorId: string, consultationId: string, data: z.infer<typeof noteSchema>) {
+export async function saveNotes(doctorId: string, consultationId: string, input: z.infer<typeof noteSchema>, now = new Date()) {
     const c = await doctorConsultation(doctorId, consultationId);
     if (c.current) throw new DoctorError(409, 'Notes are locked once the prescription is issued');
+    const { followUpOn, followUpNote, ...rest } = input;
+    const data: typeof rest & { followUpOn?: Date | null; followUpNote?: string | null } = { ...rest };
+    if (followUpOn !== undefined) {
+        // A day replaces the old "in N days" number; clearing the day clears the note with it.
+        data.followUpOn = followUpOn ? checkFollowUpDay(followUpOn, c.startsAt, now) : null;
+        data.followUpDays = null;
+        if (!followUpOn) data.followUpNote = null;
+    }
+    if (followUpNote !== undefined && (followUpOn === undefined || followUpOn)) data.followUpNote = followUpNote || null;
     const note = await prisma.consultationNote.upsert({
         where: { consultationId },
         update: data,
@@ -126,7 +142,7 @@ export async function saveNotes(doctorId: string, consultationId: string, data: 
             }
         })
         .catch(() => {});
-    return note;
+    return noteOut(note);
 }
 
 /** Checks the tests against the catalog and freezes doctor and patient details as they are now. */

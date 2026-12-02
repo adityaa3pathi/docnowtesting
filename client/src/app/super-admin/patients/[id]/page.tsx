@@ -12,6 +12,7 @@ import { formatPaise } from '@/lib/consult/format';
 import { statusInfo } from '@/lib/consult/status';
 import { formatIstDateTime, formatIstDay } from '@/lib/consult/time';
 import type { AdminPatientRecord, SharedFile, SharedItemKind } from '@/lib/consult/types';
+import { followUpLine } from '@/lib/consult/followUp';
 
 const card = 'rounded-xl border border-gray-200 bg-white p-5';
 const h2 = 'mb-3 text-lg font-semibold text-gray-900';
@@ -52,7 +53,7 @@ function Consultation({ c, opening, open }: { c: AdminPatientRecord['consultatio
                             {(['complaints', 'findings', 'diagnosis', 'advice'] as const).filter((k) => c.note?.[k]).map((k) => (
                                 <div key={k}><dt className="inline font-medium capitalize">{k}: </dt><dd className="inline whitespace-pre-line">{c.note?.[k]}</dd></div>
                             ))}
-                            {c.note.followUpDays ? <p className="text-gray-500">Follow-up in {c.note.followUpDays} days</p> : null}
+                            {followUpLine(c.note) ? <p className="text-gray-500">{followUpLine(c.note)}</p> : null}
                         </dl>
                     ) : <p className="text-gray-500">No notes.</p>}
                     {c.cancelReason && <p className="text-gray-700">Cancelled{c.cancelledBy ? ` by ${c.cancelledBy.toLowerCase()}` : ''}: {c.cancelReason}</p>}

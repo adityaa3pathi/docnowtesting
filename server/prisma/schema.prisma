@@ -1264,10 +1264,17 @@ model ConsultationNote {
   findings       String?
   diagnosis      String?
   advice         String?
+  // Old notes: "follow up in N days". New notes set a date (P12) and this stays null.
   followUpDays   Int?
+  // P12: the IST calendar day the doctor wants to see the patient again, and what for. The patient
+  // sees "Book follow-up" with the same doctor, and a reminder goes out the day before.
+  followUpOn     DateTime?    @db.Date
+  followUpNote   String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   consultation   Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+
+  @@index([followUpOn])
 }
 
 // A legal record: content is written once. A correction voids it and adds the next version;

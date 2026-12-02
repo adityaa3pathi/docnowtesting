@@ -9,6 +9,7 @@ import { useApi } from '@/hooks/useApi';
 import { doctor as doctorApi } from '@/lib/consult/api';
 import { statusInfo } from '@/lib/consult/status';
 import { formatIstDateTime } from '@/lib/consult/time';
+import { followUpLine } from '@/lib/consult/followUp';
 
 const TYPE_LABEL = { VIDEO: 'Video', AUDIO: 'Audio', CHAT: 'Chat' } as const;
 
@@ -41,7 +42,7 @@ export default function DoctorPatientPage({ params }: { params: Promise<{ id: st
                                     {v.diagnosis && <p className="text-sm text-foreground"><b>Diagnosis:</b> {v.diagnosis}</p>}
                                     {!v.diagnosis && v.complaints && <p className="text-sm text-foreground"><b>Complaints:</b> {v.complaints}</p>}
                                     {v.prescription && <p className="flex items-center gap-1 text-xs font-semibold text-primary"><FileText className="h-3.5 w-3.5" aria-hidden /> Prescription v{v.prescription.version}</p>}
-                                    {v.followUpDays ? <p className="text-xs text-muted-foreground">Follow-up advised in {v.followUpDays} days</p> : null}
+                                    {followUpLine(v) ? <p className="text-xs text-muted-foreground">{followUpLine(v)}</p> : null}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">
                                     <Badge tone={info.tone}>{info.label}</Badge>

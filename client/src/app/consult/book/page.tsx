@@ -37,6 +37,8 @@ function BookPage() {
     const params = useSearchParams();
     const doctorId = params.get('doctorId');
     const slotId = params.get('slotId');
+    // A follow-up (P12) is booked for the same person as the visit it follows.
+    const wantedPatientId = params.get('patientId');
     const { isAuthenticated, isInitialized } = useAuth();
     const { openAuthDialog } = useAuthGate();
 
@@ -89,8 +91,8 @@ function BookPage() {
     }, [isInitialized, isAuthenticated]);
 
     const backToDoctor = useCallback(
-        (notice: string) => router.replace(doctorId ? `/consult/doctors/${doctorId}?notice=${notice}` : '/consult'),
-        [router, doctorId]
+        (notice: string) => router.replace(doctorId ? `/consult/doctors/${doctorId}?notice=${notice}${wantedPatientId ? `&patientId=${encodeURIComponent(wantedPatientId)}` : ''}` : '/consult'),
+        [router, doctorId, wantedPatientId]
     );
 
     useEffect(() => {
@@ -121,7 +123,7 @@ function BookPage() {
                 setDoctor(d);
                 setSlot(found);
                 setPeople(list);
-                setPersonId((cur) => cur || list[0]?.id || '');
+                setPersonId((cur) => cur || list.find((p) => p.id === wantedPatientId)?.id || list[0]?.id || '');
             } catch (e) {
                 if (!alive) return;
                 if (errorStatus(e) === 404) backToDoctor('slot_gone');

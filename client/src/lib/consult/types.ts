@@ -178,6 +178,17 @@ export interface BookingView extends CreateBookingResponse {
     recordSharing?: RecordSharing;
     /** Rating the doctor after the visit (detail view; not for a pending family link). */
     review?: BookingReviewState;
+    /** P12: the follow-up the doctor asked for, once the visit is completed (detail view). */
+    followUp?: BookingFollowUp | null;
+}
+
+/** The doctor's follow-up on a completed visit, and the next visit with them once it is booked. */
+export interface BookingFollowUp {
+    /** IST day, YYYY-MM-DD; null on old notes that only say "in N days". */
+    on: string | null;
+    days: number | null;
+    note: string | null;
+    booked: { consultationId: string; startsAt: string } | null;
 }
 
 /** "Let the doctor see my health record" on one booking. */
@@ -241,6 +252,7 @@ export interface DoctorPatientDetail {
     visits: {
         id: string; startsAt: string; endsAt: string; status: ConsultationStatus; type: ConsultationType;
         complaints: string | null; diagnosis: string | null; followUpDays: number | null;
+        followUpOn?: string | null; followUpNote?: string | null;
         prescription: { id: string; version: number; issuedAt: string } | null;
     }[];
 }
@@ -565,7 +577,11 @@ export interface ConsultNote {
     findings: string | null;
     diagnosis: string | null;
     advice: string | null;
+    /** Old notes only ("in N days"); new notes set followUpOn instead. */
     followUpDays: number | null;
+    /** P12: the follow-up day (IST, YYYY-MM-DD) and what it is for. */
+    followUpOn?: string | null;
+    followUpNote?: string | null;
     updatedAt: string;
 }
 
@@ -575,6 +591,8 @@ export interface NoteInput {
     diagnosis?: string;
     advice?: string;
     followUpDays?: number | null;
+    followUpOn?: string | null;
+    followUpNote?: string | null;
 }
 
 export interface CartAddResult {
@@ -629,6 +647,8 @@ export interface DoctorConsultationRecord {
     /** Photos / PDFs of outside records the booker uploaded; `url` is signed and expires within the hour. */
     attachments?: ConsultAttachment[];
     note: ConsultNote | null;
+    /** The days the follow-up date picker allows (IST, YYYY-MM-DD). */
+    followUpRange?: { min: string; max: string };
     /** The current version only; voided ones are in previousVersions. */
     prescription: Prescription | null;
     previousVersions: PrescriptionVersion[];

@@ -164,7 +164,7 @@ export default function DoctorConsultationRoomPage({ params }: { params: Promise
                     )}
                 </div>
                 <div className="space-y-4">
-                    <NotesForm key={record.id} consultationId={record.id} note={record.note} lockedReason={notesLock(record)} />
+                    <NotesForm key={record.id} consultationId={record.id} note={record.note} lockedReason={notesLock(record)} followUpRange={record.followUpRange} />
                     {record.prescription && correcting ? (
                         <PrescriptionBuilder
                             key={record.prescription.id}

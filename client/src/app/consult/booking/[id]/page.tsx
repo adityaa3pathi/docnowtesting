@@ -22,6 +22,7 @@ import { JoinPanel } from '@/components/consult/JoinPanel';
 import { PatientPrescription } from '@/components/consult/PatientPrescription';
 import { RecordSharingCard } from '@/components/consult/RecordSharingCard';
 import { RateDoctorCard } from '@/components/consult/RateDoctorCard';
+import { FollowUpCard } from '@/components/consult/FollowUpCard';
 import { ConfirmingNotice, PaymentStatus } from '@/components/consult/PaymentStatus';
 import { ErrorState, LoadingBlock } from '@/components/consult/States';
 import { Button, Card, Notice } from '@/components/ui';
@@ -266,6 +267,10 @@ function BookingDetail() {
                             )}
                             {booking.review && booking.familyAccess !== 'pending' && (
                                 <RateDoctorCard bookingId={booking.consultationId} doctorName={booking.doctorName} state={booking.review} />
+                            )}
+                            {booking.followUp && booking.familyAccess !== 'pending' && (
+                                <FollowUpCard followUp={booking.followUp} doctorId={booking.doctorId} doctorName={booking.doctorName}
+                                    patientId={booking.patientId} canBook={!booking.familyAccess} />
                             )}
                         </>
                     )}

@@ -9,6 +9,7 @@ import { getApiUrl } from '@/lib/api';
 import { doctor as doctorApi, errorMessage } from '@/lib/consult/api';
 import { formatIstDateTime, formatIstDay } from '@/lib/consult/time';
 import type { SharedFile, SharedItemKind, SharedPastConsultation, SharedRecord } from '@/lib/consult/types';
+import { followUpLine } from '@/lib/consult/followUp';
 
 type Tab = 'reports' | 'visits' | 'files' | 'vitals';
 type Preview = { name: string; mimeType: string; url: string };
@@ -53,7 +54,7 @@ function PastVisit({ visit, opening, open }: { visit: SharedPastConsultation; op
                         {lines.map(([k, v]) => (
                             <div key={k}><dt className="inline font-semibold text-foreground">{k}: </dt><dd className="inline whitespace-pre-line text-foreground">{v}</dd></div>
                         ))}
-                        {n?.followUpDays ? <p className="text-muted-foreground">Follow-up advised in {n.followUpDays} days</p> : null}
+                        {followUpLine(n) ? <p className="text-muted-foreground">{followUpLine(n)}</p> : null}
                     </dl>
                 ) : <p className="text-muted-foreground">No notes were written.</p>}
                 {visit.prescription ? <PrescriptionView prescription={visit.prescription} /> : <p className="text-muted-foreground">No prescription.</p>}
