@@ -23,6 +23,7 @@ import { PatientPrescription } from '@/components/consult/PatientPrescription';
 import { RecordSharingCard } from '@/components/consult/RecordSharingCard';
 import { RateDoctorCard } from '@/components/consult/RateDoctorCard';
 import { FollowUpCard } from '@/components/consult/FollowUpCard';
+import { MedicineRemindersCard } from '@/components/consult/MedicineRemindersCard';
 import { ConfirmingNotice, PaymentStatus } from '@/components/consult/PaymentStatus';
 import { ErrorState, LoadingBlock } from '@/components/consult/States';
 import { Button, Card, Notice } from '@/components/ui';
@@ -258,7 +259,10 @@ function BookingDetail() {
                                 <ChatPanel api={chat} live={booking.status === 'WAITING' || booking.status === 'IN_PROGRESS'} hideWhenEmpty />
                             )}
                             {booking.hasPrescription ? (
-                                <PatientPrescription bookingId={booking.consultationId} />
+                                <>
+                                    <PatientPrescription bookingId={booking.consultationId} />
+                                    {booking.familyAccess !== 'pending' && <MedicineRemindersCard bookingId={booking.consultationId} />}
+                                </>
                             ) : (booking.status === 'IN_PROGRESS' || booking.status === 'COMPLETED') && (
                                 <Card className="flex items-center justify-between gap-3 bg-surface-subtle p-4">
                                     <p className="text-sm text-ink">Your prescription will show here once the doctor issues it.</p>

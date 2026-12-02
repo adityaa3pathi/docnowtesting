@@ -20,6 +20,8 @@ import type {
 } from './types';
 
 /** Reads the server's clock from every response, so hold countdowns do not depend on the device clock. */
+import type { MedicineReminders } from './medicineReminders';
+
 function data<T>(res: AxiosResponse<T>): T {
     recordServerDate(res.headers?.date as string | undefined);
     return res.data;
@@ -93,6 +95,9 @@ export const consult = {
     setRecordSharing: (id: string, share: boolean) =>
         api.put<RecordSharing>(`/consult/bookings/${id}/record-sharing`, { share, consentVersion: RECORD_SHARE_VERSION, channel: 'web' }).then(data),
     bookings: () => api.get<BookingView[]>('/consult/bookings').then(data),
+    /** P12 S2: this prescription's reminder schedule and whether this person gets the reminders. */
+    medicineReminders: (id: string) => api.get<MedicineReminders>(`/consult/bookings/${id}/medicine-reminders`).then(data),
+    setMedicineReminders: (id: string, enabled: boolean) => api.put<MedicineReminders>(`/consult/bookings/${id}/medicine-reminders`, { enabled }).then(data),
     booking: (id: string) => api.get<BookingView>(`/consult/bookings/${id}`, { timeout: 10_000 }).then(data),
     verify: (id: string, body: { razorpay_order_id?: string; razorpay_payment_id: string; razorpay_signature: string }) =>
         api.post<VerifyResponse>(`/consult/bookings/${id}/verify`, body).then(data),
