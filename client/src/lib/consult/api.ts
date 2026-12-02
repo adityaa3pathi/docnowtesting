@@ -5,6 +5,7 @@ import { CONSENT_VERSION, RECORD_SHARE_VERSION } from './consent';
 import { recordServerDate } from './time';
 import type { GuestInfo } from './guest';
 import type { ChatApi, ChatMessage, ChatThread } from './chat';
+import type { MedicineReminders } from './medicineReminders';
 import type { AdminLedgerRow, AdminMonthStatement, AdminSettlement, ContractInput, ContractVersion, DoctorMonth, PayoutOverview, SettlementSettings } from './settlement';
 import type {
     ConsultPromoQuote,
@@ -20,8 +21,6 @@ import type {
 } from './types';
 
 /** Reads the server's clock from every response, so hold countdowns do not depend on the device clock. */
-import type { MedicineReminders } from './medicineReminders';
-
 function data<T>(res: AxiosResponse<T>): T {
     recordServerDate(res.headers?.date as string | undefined);
     return res.data;

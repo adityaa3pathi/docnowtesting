@@ -75,5 +75,6 @@ export function remindersStatus(r: MedicineReminders): string {
     if (r.ended) return 'This course of medicines has ended.';
     if (!r.enabled) return `Get a reminder at each dose time until ${shortDay(r.endsOn)}.`;
     if (!r.medicineRemindersOn) return 'Medicine reminders are turned off in your notification settings, so none will come.';
-    return `On until ${shortDay(r.endsOn)}. You get a reminder at each dose time, and one ${r.refill.daysBefore} days before a course of ${r.refill.minCourseDays} days or more runs out.`;
+    const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
+    return `On until ${shortDay(r.endsOn)}. You get a reminder at each dose time, and one ${days(r.refill.daysBefore)} before a course of ${days(r.refill.minCourseDays)} or more runs out.`;
 }

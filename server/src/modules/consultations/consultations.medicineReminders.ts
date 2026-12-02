@@ -2,7 +2,8 @@
  * P12 S2: medicine and refill reminders. The patient (the booker, or a family member who accepted
  * the booking) opts in per prescription. Each medicine with dose times and a number of days gets a
  * course: its doses run from the first dose time after the prescription was issued, for
- * days x times-a-day doses. A push goes out at each dose time (all medicines due then in one push),
+ * days x times-a-day doses. A corrected prescription keeps the first version's issue time, so a
+ * correction never restarts a course. A push goes out at each dose time (all medicines due then in one push),
  * and a refill reminder two days before the last dose of a course of 7 days or more.
  *
  * Dose times are the person's own (defaults 08:00, 14:00, 21:00 IST), each kept inside its band so
@@ -30,13 +31,14 @@ const DAY_MS = 86_400_000;
 const IST_OFFSET_MS = 330 * 60_000;
 
 export type Times = Record<DoseTime, string>;
-/** Used until the person changes them, and always to decide a course's first dose (so it never moves). */
+/** Used until the person changes them. */
 export const DEFAULT_TIMES: Times = { MORNING: '08:00', AFTERNOON: '14:00', NIGHT: '21:00' };
 /** Each time stays inside its band, so the order holds and nothing goes out 23:00–05:00. */
 export const TIME_BANDS: Record<DoseTime, { from: string; to: string }> = {
     MORNING: { from: '05:00', to: '11:00' },
     AFTERNOON: { from: '12:00', to: '17:00' },
-    NIGHT: { from: '18:00', to: '23:00' },
+    // 22:30 plus the 30-minute send window ends at 23:00.
+    NIGHT: { from: '18:00', to: '22:30' },
 };
 /** A dose reminder still goes this long after its time (a slow worker run), never later. */
 const DOSE_WINDOW_MS = 30 * 60_000;
@@ -92,10 +94,11 @@ export type Course = {
 const slotsOf = (m: StoredMedicine): DoseTime[] => DOSE_TIMES.filter((t) => m.doseTimes?.includes(t));
 
 /**
- * A medicine's course: the first dose is its first dose time after the prescription was issued
- * (by the default times, so the course never moves when the person edits their times), and it
- * runs for days x times-a-day doses. Null when the medicine has no dose times or no number of days
- * (an old free-text prescription, or "only when needed").
+ * A medicine's course: it starts at the first of its dose times whose whole band is still ahead when
+ * the prescription was issued (a 07:00 prescription starts at the afternoon dose, since a morning
+ * time may be as early as 05:00), so no person's times can put a dose before the prescription and
+ * editing times never moves a course. It runs for days x times-a-day doses. Null when the medicine
+ * has no dose times or no number of days (an old free-text prescription, or "only when needed").
  */
 export function courseOf(m: StoredMedicine, issuedAt: Date): Course | null {
     const slots = slotsOf(m);
@@ -103,7 +106,7 @@ export function courseOf(m: StoredMedicine, issuedAt: Date): Course | null {
     if (!slots.length || !Number.isInteger(days) || days < 1) return null;
     const issueDay = istDay(issuedAt);
     const issueMin = istMinutes(issuedAt);
-    let startIdx = slots.findIndex((s) => minutesOf(DEFAULT_TIMES[s]) > issueMin);
+    let startIdx = slots.findIndex((s) => minutesOf(TIME_BANDS[s].from) > issueMin);
     let startDay = issueDay;
     if (startIdx === -1) {
         startIdx = 0;
@@ -139,30 +142,31 @@ export function scheduleOf(medicines: StoredMedicine[], issuedAt: Date): { items
 export type DueDose = { kind: string; day: string; slot: DoseTime; indexes: number[] };
 export type DueRefill = { kind: string; day: string; lastDay: string; indexes: number[] };
 
-export const doseKey = (d: Dose) => `MED_${d.day}_${d.slot}`;
-export const refillKey = (day: string) => `REFILL_${day}`;
+/** Outbox kinds carry the person, so two people on one consultation never share a send-once row. */
+export const doseKey = (d: Dose, userId: string) => `MED_${d.day}_${d.slot}_${userId}`;
+export const refillKey = (day: string, userId: string) => `REFILL_${day}_${userId}`;
 
 /** The dose reminder due now (every medicine with a dose at a time that just came), if any. */
-export function dueDose(items: ScheduleItem[], times: Times, now: Date): DueDose | null {
+export function dueDose(items: ScheduleItem[], times: Times, now: Date, userId: string): DueDose | null {
     const day = istDay(now);
     for (const slot of DOSE_TIMES) {
         const at = istInstant(day, minutesOf(times[slot])).getTime();
         if (now.getTime() < at || now.getTime() >= at + DOSE_WINDOW_MS) continue;
         const indexes = items.filter((i) => i.course && hasDose(i.course, { day, slot })).map((i) => i.index);
-        if (indexes.length) return { kind: doseKey({ day, slot }), day, slot, indexes };
+        if (indexes.length) return { kind: doseKey({ day, slot }, userId), day, slot, indexes };
     }
     return null;
 }
 
 /** The refill reminder due now (every medicine whose refill day is today), if any. */
-export function dueRefill(items: ScheduleItem[], now: Date): DueRefill | null {
+export function dueRefill(items: ScheduleItem[], now: Date, userId: string): DueRefill | null {
     const day = istDay(now);
     const hour = Math.floor(istMinutes(now) / 60);
     if (hour < REFILL_FROM_HOUR || hour >= REFILL_UNTIL_HOUR) return null;
     const due = items.filter((i) => i.course?.refillOn === day);
     if (!due.length) return null;
     const lastDay = due.map((i) => i.course!.last.day).reduce((a, b) => (a < b ? a : b));
-    return { kind: refillKey(day), day, lastDay, indexes: due.map((i) => i.index) };
+    return { kind: refillKey(day, userId), day, lastDay, indexes: due.map((i) => i.index) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -237,13 +241,30 @@ export type MedicineRemindersView = {
     refill: { daysBefore: number; minCourseDays: number };
 };
 
+type RxVersion = { medicines: Prisma.JsonValue; issuedAt: Date; voidedAt: Date | null };
+const versionSelect = { medicines: true, issuedAt: true, voidedAt: true } as const;
+
+/**
+ * The current version's medicines on the first version's clock (null without a current version).
+ * `versions` must be in version order, first version first.
+ */
+export function scheduleOfVersions(versions: RxVersion[]) {
+    const current = versions.find((v) => !v.voidedAt);
+    if (!current) return null;
+    return scheduleOf(current.medicines as StoredMedicine[], versions[0]!.issuedAt);
+}
+
+type RxDb = Pick<PrismaClient, 'prescription'>;
+const versionsOf = (db: RxDb, consultationId: string) =>
+    db.prescription.findMany({ where: { consultationId }, select: versionSelect, orderBy: { version: 'asc' } });
+
 /** The prescription the reminders follow, for someone who may see it; 404 otherwise. */
 async function reminderContext(db: PrismaClient, userId: string, consultationId: string) {
     const found = await resolveAccess(userId, consultationId, db);
     if (!found || !canSeeClinical(found.access)) throw new DoctorError(404, 'No prescription yet');
-    const rx = await db.prescription.findFirst({ where: { consultationId, voidedAt: null }, select: { medicines: true, issuedAt: true } });
-    if (!rx) throw new DoctorError(404, 'No prescription yet');
-    return scheduleOf(rx.medicines as StoredMedicine[], rx.issuedAt);
+    const schedule = scheduleOfVersions(await versionsOf(db, consultationId));
+    if (!schedule) throw new DoctorError(404, 'No prescription yet');
+    return schedule;
 }
 
 /** Whether any dose is still to come at or after now (by the person's times). */
@@ -293,12 +314,16 @@ export async function setMedicineReminders(userId: string, consultationId: strin
     return { ...view, enabled };
 }
 
-/** After a corrected prescription: move every plan's last day to the new course's. */
-export async function refreshPlanEnds(consultationId: string, db: PrismaClient = prisma) {
-    const rx = await db.prescription.findFirst({ where: { consultationId, voidedAt: null }, select: { medicines: true, issuedAt: true } });
-    if (!rx) return;
-    const { endsOn } = scheduleOf(rx.medicines as StoredMedicine[], rx.issuedAt);
-    await db.medicineReminderPlan.updateMany({ where: { consultationId }, data: { endsOn: dayToDate(endsOn ?? istDay(rx.issuedAt))! } });
+/**
+ * After a corrected prescription: move every plan's last day to the new course's. Runs inside the
+ * correction's transaction, so the job never reads a plan that ends with the old course.
+ */
+export async function refreshPlanEnds(consultationId: string, db: RxDb & Pick<PrismaClient, 'medicineReminderPlan'>) {
+    const versions = await versionsOf(db, consultationId);
+    const schedule = scheduleOfVersions(versions);
+    if (!schedule) return;
+    const endsOn = schedule.endsOn ?? istDay(versions[0]!.issuedAt);
+    await db.medicineReminderPlan.updateMany({ where: { consultationId }, data: { endsOn: dayToDate(endsOn)! } });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -313,7 +338,7 @@ const planSelect = {
             id: true, userId: true,
             patient: { select: { name: true, relation: true, phone: true, linkedUserId: true, linkDeclinedAt: true } },
             doctor: { select: { displayName: true } },
-            prescriptions: { where: { voidedAt: null }, select: { medicines: true, issuedAt: true }, take: 1 },
+            prescriptions: { select: versionSelect, orderBy: { version: 'asc' } },
         },
     },
 } satisfies Prisma.MedicineReminderPlanSelect;
@@ -385,6 +410,73 @@ export async function sendDueMedicineReminders(deps: Deps = {}) {
     const pushSend = deps.pushSend ?? sendViaExpo;
     if (!template && !pushOn) return { sent: 0, failed: 0 };
 
+    /** One plan's due reminders; throws only on database trouble (a failed send is recorded). */
+    async function remindPlan(p: PlanRow): Promise<{ sent: number; failed: number }> {
+        const none = { sent: 0, failed: 0 };
+        if (p.user.notificationPreference?.medicineRemindersOn === false) return none;
+        const schedule = scheduleOfVersions(p.consultation.prescriptions);
+        if (!schedule) return none;
+        // A family member's access can end (the link was declined or moved); reminders end with it.
+        const access = accessFor(p.consultation, p.userId, p.userId === p.consultation.userId ? null : p.user.mobile);
+        if (!access || !canSeeClinical(access)) return none;
+        const times = timesOf(p.user.notificationPreference);
+        const dose = dueDose(schedule.items, times, now, p.userId);
+        const refill = dueRefill(schedule.items, now, p.userId);
+        if (!dose && !refill) return none;
+
+        const recipient = access.kind === 'booker' ? 'patient' : 'family';
+        const outbox = await db.consultationNotification.findMany({
+            where: { consultationId: p.consultation.id, recipient, kind: { in: [dose?.kind, refill?.kind].filter((k): k is string => !!k) } },
+            select: { kind: true, channel: true, status: true, attempts: true },
+        });
+        // Sent, being sent, or out of retries: nothing more to do on that channel.
+        const done = new Set(outbox.filter((n) => n.status !== 'FAILED' || n.attempts >= MAX_ATTEMPTS).map((n) => `${n.kind}|${n.channel}`));
+        const open = (kind: string, channel: 'whatsapp' | 'push') => !done.has(`${kind}|${channel}`);
+
+        let tokens: string[] | null = null;
+        const pushTokens = async () => (tokens ??= (await db.pushToken.findMany({ where: { userId: p.userId }, select: { token: true } })).map((t) => t.token));
+
+        const jobs: { kind: string; channel: 'whatsapp' | 'push'; deliver: () => Promise<string> }[] = [];
+        for (const due of [dose, refill]) {
+            if (!due || !pushOn || !open(due.kind, 'push')) continue;
+            const t = await pushTokens();
+            // No phone registered: nothing is claimed, so it still goes if one registers in time.
+            if (!t.length) continue;
+            const message = 'slot' in due ? dosePush(p, due) : refillPush(p, due);
+            jobs.push({ kind: due.kind, channel: 'push', deliver: async () => (await deliverPush(db, t, message, pushSend)).ticketIds.join(',').slice(0, 500) });
+        }
+        if (refill && template && open(refill.kind, 'whatsapp')) {
+            jobs.push({
+                kind: refill.kind,
+                channel: 'whatsapp',
+                deliver: async () => {
+                    const { body, path } = refillWhatsApp(p, refill);
+                    const res = await send(p.user.mobile, template, process.env.CONSULT_WA_LANGUAGE || 'en', [
+                        { type: 'body', parameters: body.map((text) => ({ type: 'text', text })) },
+                        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: path }] },
+                    ]);
+                    return res.id;
+                },
+            });
+        }
+        const out = { sent: 0, failed: 0 };
+        for (const { kind, channel, deliver } of jobs) {
+            if (!(await claim(db, p.consultation.id, kind, recipient, channel))) continue;
+            const where = { consultationId_kind_recipient_channel: { consultationId: p.consultation.id, kind, recipient, channel } };
+            try {
+                const providerId = await deliver();
+                await db.consultationNotification.update({ where, data: { status: 'SENT', providerId, lastError: null } });
+                out.sent++;
+            } catch (e: unknown) {
+                out.failed++;
+                const error = e instanceof Error ? e.message : String(e);
+                logger.warn({ consultationId: p.consultation.id, kind, channel, error }, 'consult_medicine_reminder_failed');
+                await db.consultationNotification.update({ where, data: { status: 'FAILED', lastError: error.slice(0, 500) } });
+            }
+        }
+        return out;
+    }
+
     const page = deps.pageSize ?? PAGE;
     const today = dayToDate(istDay(now))!;
     let sent = 0;
@@ -401,64 +493,14 @@ export async function sendDueMedicineReminders(deps: Deps = {}) {
         cursor = plans[plans.length - 1]!.id;
 
         for (const p of plans) {
-            const rx = p.consultation.prescriptions[0];
-            if (!rx || p.user.notificationPreference?.medicineRemindersOn === false) continue;
-            // A family member's access can end (the link was declined or moved); reminders end with it.
-            const access = accessFor(p.consultation, p.userId, p.userId === p.consultation.userId ? null : p.user.mobile);
-            if (!access || !canSeeClinical(access)) continue;
-            const { items } = scheduleOf(rx.medicines as StoredMedicine[], rx.issuedAt);
-            const times = timesOf(p.user.notificationPreference);
-            const dose = dueDose(items, times, now);
-            const refill = dueRefill(items, now);
-            if (!dose && !refill) continue;
-
-            const recipient = access.kind === 'booker' ? 'patient' : 'family';
-            const outbox = await db.consultationNotification.findMany({
-                where: { consultationId: p.consultation.id, recipient, kind: { in: [dose?.kind, refill?.kind].filter((k): k is string => !!k) } },
-                select: { kind: true, channel: true, status: true, attempts: true },
-            });
-            const done = new Set(outbox.filter((n) => n.status !== 'FAILED' || n.attempts >= MAX_ATTEMPTS).map((n) => `${n.kind}|${n.channel}`));
-            const open = (kind: string, channel: 'whatsapp' | 'push') => !done.has(`${kind}|${channel}`);
-
-            let tokens: string[] | null = null;
-            const pushTokens = async () => (tokens ??= (await db.pushToken.findMany({ where: { userId: p.userId }, select: { token: true } })).map((t) => t.token));
-
-            const jobs: { kind: string; channel: 'whatsapp' | 'push'; deliver: () => Promise<string> }[] = [];
-            for (const due of [dose, refill]) {
-                if (!due || !pushOn || !open(due.kind, 'push')) continue;
-                const t = await pushTokens();
-                // No phone registered: nothing is claimed, so it still goes if one registers in time.
-                if (!t.length) continue;
-                const message = 'slot' in due ? dosePush(p, due) : refillPush(p, due);
-                jobs.push({ kind: due.kind, channel: 'push', deliver: async () => (await deliverPush(db, t, message, pushSend)).ticketIds.join(',').slice(0, 500) });
-            }
-            if (refill && template && open(refill.kind, 'whatsapp')) {
-                jobs.push({
-                    kind: refill.kind,
-                    channel: 'whatsapp',
-                    deliver: async () => {
-                        const { body, path } = refillWhatsApp(p, refill);
-                        const res = await send(p.user.mobile, template, process.env.CONSULT_WA_LANGUAGE || 'en', [
-                            { type: 'body', parameters: body.map((text) => ({ type: 'text', text })) },
-                            { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: path }] },
-                        ]);
-                        return res.id;
-                    },
-                });
-            }
-            for (const { kind, channel, deliver } of jobs) {
-                if (!(await claim(db, p.consultation.id, kind, recipient, channel))) continue;
-                const where = { consultationId_kind_recipient_channel: { consultationId: p.consultation.id, kind, recipient, channel } };
-                try {
-                    const providerId = await deliver();
-                    await db.consultationNotification.update({ where, data: { status: 'SENT', providerId, lastError: null } });
-                    sent++;
-                } catch (e: unknown) {
-                    failed++;
-                    const error = e instanceof Error ? e.message : String(e);
-                    logger.warn({ consultationId: p.consultation.id, kind, channel, error }, 'consult_medicine_reminder_failed');
-                    await db.consultationNotification.update({ where, data: { status: 'FAILED', lastError: error.slice(0, 500) } });
-                }
+            try {
+                const r = await remindPlan(p);
+                sent += r.sent;
+                failed += r.failed;
+            } catch (e: unknown) {
+                // One plan's database trouble must not cost everyone else their dose time.
+                failed++;
+                logger.warn({ consultationId: p.consultation.id, planId: p.id, error: e instanceof Error ? e.message : String(e) }, 'consult_medicine_plan_failed');
             }
         }
         if (plans.length < page) break;

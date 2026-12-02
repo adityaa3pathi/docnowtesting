@@ -351,7 +351,7 @@ consultPatientRoutes.put('/bookings/:id/medicine-reminders', ...patient, rateLim
     } catch (e) { fail(res, e); }
 });
 
-consultPatientRoutes.get('/notification-preferences', authMiddleware, async (req: AuthRequest, res: Response) => {
+consultPatientRoutes.get('/notification-preferences', ...patient, async (req: AuthRequest, res: Response) => {
     try {
         res.json(await getPreferences(req.userId!));
     } catch (e) { fail(res, e); }

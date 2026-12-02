@@ -52,7 +52,7 @@ export function MedicineRemindersCard({ bookingId }: { bookingId: string }) {
                 <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-2 text-sm font-semibold text-ink">
                         <BellRing className="h-4 w-4 text-primary" aria-hidden />
-                        Medicine reminders {state.enabled ? 'on' : 'off'}
+                        Medicine reminders {!state.enabled ? 'off' : state.medicineRemindersOn ? 'on' : 'paused'}
                     </p>
                     <p className="mt-0.5 text-sm text-ink-muted" data-testid="medicine-reminders-status">{remindersStatus(state)}</p>
                 </div>

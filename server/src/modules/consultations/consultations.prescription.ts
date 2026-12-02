@@ -17,7 +17,6 @@ import type { ConsultationStatus } from './consultations.types';
 import { medicineSchema } from './consultations.medicine';
 import { checkFollowUpDay, followUpRange, noteOut } from './consultations.followUps';
 import { refreshPlanEnds } from './consultations.medicineReminders';
-import { logger } from '../../utils/logger';
 
 const WRITABLE: ConsultationStatus[] = ['IN_PROGRESS', 'COMPLETED'];
 
@@ -220,10 +219,11 @@ export async function reissuePrescription(doctorId: string, consultationId: stri
                 data: { voidedAt: now, voidReason: input.reason },
             });
             if (voided.count !== 1) throw new DoctorError(409, 'The prescription changed meanwhile; reload and try again');
-            return tx.prescription.create({ data: { ...data, version: c.current!.version + 1 } });
+            const next = await tx.prescription.create({ data: { ...data, version: c.current!.version + 1 } });
+            // P12 S2: reminder plans follow the corrected course in the same commit, so a longer one never ends early.
+            await refreshPlanEnds(consultationId, tx);
+            return next;
         });
-        // P12 S2: reminders follow the corrected course; a longer one must not end early.
-        await refreshPlanEnds(consultationId).catch((e) => logger.warn({ consultationId, error: e instanceof Error ? e.message : String(e) }, 'consult_medicine_plan_refresh_failed'));
         return created;
     } catch (e) {
         if (alreadyIssued(e)) throw new DoctorError(409, 'The prescription changed meanwhile; reload and try again');

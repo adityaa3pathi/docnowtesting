@@ -102,8 +102,8 @@ describeDb('medicine reminders (real Postgres)', () => {
             expect((await call('GET', '/consult/notification-preferences', u)).body).toMatchObject({ medicineRemindersOn: true, times: { NIGHT: '21:00' } });
             const saved = await call('PUT', '/consult/notification-preferences', u, { times: { NIGHT: '22:30', MORNING: '07:00' } });
             expect(saved.body).toMatchObject({ medicineRemindersOn: true, times: { MORNING: '07:00', AFTERNOON: '14:00', NIGHT: '22:30' } });
-            expect(await call('PUT', '/consult/notification-preferences', u, { times: { NIGHT: '23:30' } })).toMatchObject({
-                status: 400, body: { error: 'The night time must be between 18:00 and 23:00' },
+            expect(await call('PUT', '/consult/notification-preferences', u, { times: { NIGHT: '23:00' } })).toMatchObject({
+                status: 400, body: { error: 'The night time must be between 18:00 and 22:30' },
             });
             expect((await call('PUT', '/consult/notification-preferences', u, { quiet: true })).status).toBe(400);
             expect((await call('PUT', '/consult/notification-preferences', u, { medicineRemindersOn: false })).body).toMatchObject({ medicineRemindersOn: false, times: { NIGHT: '22:30' } });
@@ -187,16 +187,29 @@ describeDb('medicine reminders (real Postgres)', () => {
             expect(await run(ist('2026-12-06T08:00:00'))).toEqual({ sent: 0, failed: 0 });
         });
 
-        it('moves the plan\'s last day when the doctor corrects the prescription to a longer course', async () => {
+        it('keeps the course on the first version\'s clock when the doctor corrects it, and moves the plan\'s last day', async () => {
             const v = await optedIn([CETI]);
-            const before = await testDb.medicineReminderPlan.findFirstOrThrow({ where: { consultationId: v.c.id } });
-            expect(before.endsOn.toISOString().slice(0, 10)).toBe('2026-12-07');
-            await rx.reissuePrescription(v.doctor.profile.id, v.c.id, { reason: 'longer course', prescription: { medicines: [{ ...CETI, durationDays: 30 }] as any, testCodes: [] } });
-            const after = await testDb.medicineReminderPlan.findFirstOrThrow({ where: { consultationId: v.c.id } });
-            const current = await testDb.prescription.findFirstOrThrow({ where: { consultationId: v.c.id, voidedAt: null } });
-            expect(after.endsOn.toISOString().slice(0, 10)).toBe(reminders.scheduleOf(current.medicines as any, current.issuedAt).endsOn);
-            expect(after.endsOn.getTime()).toBeGreaterThan(before.endsOn.getTime());
-            expect(after.enabled).toBe(true);
+            const endsOn = async () => (await testDb.medicineReminderPlan.findFirstOrThrow({ where: { consultationId: v.c.id } })).endsOn.toISOString().slice(0, 10);
+            expect(await endsOn()).toBe('2026-12-07');
+            // A typo fix days later must not restart the course.
+            await rx.reissuePrescription(v.doctor.profile.id, v.c.id, { reason: 'typo in the name', prescription: { medicines: [{ ...CETI, name: 'Cetirizine HCl' }] as any, testCodes: [] } });
+            expect(await endsOn()).toBe('2026-12-07');
+            // A longer course moves the last day in the same commit.
+            await rx.reissuePrescription(v.doctor.profile.id, v.c.id, { reason: 'longer course', prescription: { medicines: [{ ...CETI, durationDays: 10 }] as any, testCodes: [] } });
+            expect(await endsOn()).toBe('2026-12-14');
+            expect(await run(ist('2026-12-13T21:00:00'))).toEqual({ sent: 1, failed: 0 });
+            const view = await reminders.getMedicineReminders(v.user.id, v.c.id, testDb, ISSUED);
+            expect(view.medicines[0]).toMatchObject({ title: 'Cetirizine 10 mg', course: { first: { day: '2026-12-05', slot: 'NIGHT' }, last: { day: '2026-12-14', slot: 'NIGHT' } } });
+        });
+
+        it('keeps two people on one consultation apart in the send-once record', async () => {
+            const v = await optedIn();
+            const family = await makeUser();
+            await testDb.patient.update({ where: { id: v.patient.id }, data: { relation: 'Father', name: 'Ravi Rao', phone: family.mobile, linkedUserId: family.id } });
+            await testDb.pushToken.create({ data: { userId: family.id, token: 'ExponentPushToken[family2]', platform: 'android' } });
+            await reminders.setMedicineReminders(family.id, v.c.id, true, testDb, ISSUED);
+            expect(await run(ist('2026-12-05T21:00:00'))).toEqual({ sent: 2, failed: 0 });
+            expect(pushes.map((m) => m.title).sort()).toEqual(["Time for Ravi's night medicines", 'Time for your night medicines']);
         });
 
         it('pages through every live plan', async () => {
