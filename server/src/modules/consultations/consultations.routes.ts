@@ -27,6 +27,7 @@ import { DoctorError } from './doctors.status';
 import { chatReadSchema, chatSendSchema, guestChat, patientChat } from './consultations.chat';
 import { INSTANT, activeInstant, cancelInstant, pollInstant, startInstant } from './consultations.instant';
 import { myAppReview, reviewSchema, saveAppReview, submitDoctorReview } from './consultations.reviews';
+import { getMedicineReminders, getPreferences, preferencesSchema, reminderSwitchSchema, savePreferences, setMedicineReminders } from './consultations.medicineReminders';
 
 const bookingSchema = z.object({
     slotId: z.string().uuid('Invalid slot'),
@@ -328,6 +329,39 @@ consultPatientRoutes.post('/bookings/:id/review', ...patient, rateLimiter(10, 60
         const body = reviewSchema.safeParse(req.body);
         if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
         res.status(201).json(await submitDoctorReview(req.userId!, id.data, body.data));
+    } catch (e) { fail(res, e); }
+});
+
+// P12 S2: medicine reminders for one prescription (opt-in per person), and the person's reminder settings.
+consultPatientRoutes.get('/bookings/:id/medicine-reminders', ...patient, async (req: AuthRequest, res: Response) => {
+    try {
+        const id = z.string().uuid().safeParse(req.params.id);
+        if (!id.success) return res.status(404).json({ error: 'Not found' });
+        res.json(await getMedicineReminders(req.userId!, id.data));
+    } catch (e) { fail(res, e); }
+});
+
+consultPatientRoutes.put('/bookings/:id/medicine-reminders', ...patient, rateLimiter(30, 60, 'consult_medicine_reminders'), async (req: AuthRequest, res: Response) => {
+    try {
+        const id = z.string().uuid().safeParse(req.params.id);
+        if (!id.success) return res.status(404).json({ error: 'Not found' });
+        const body = reminderSwitchSchema.safeParse(req.body);
+        if (!body.success) return res.status(400).json({ error: 'Say whether reminders are on' });
+        res.json(await setMedicineReminders(req.userId!, id.data, body.data.enabled));
+    } catch (e) { fail(res, e); }
+});
+
+consultPatientRoutes.get('/notification-preferences', ...patient, async (req: AuthRequest, res: Response) => {
+    try {
+        res.json(await getPreferences(req.userId!));
+    } catch (e) { fail(res, e); }
+});
+
+consultPatientRoutes.put('/notification-preferences', ...patient, rateLimiter(30, 60, 'consult_notification_prefs'), async (req: AuthRequest, res: Response) => {
+    try {
+        const body = preferencesSchema.safeParse(req.body);
+        if (!body.success) return res.status(400).json({ error: 'Unknown reminder setting' });
+        res.json(await savePreferences(req.userId!, body.data));
     } catch (e) { fail(res, e); }
 });
 

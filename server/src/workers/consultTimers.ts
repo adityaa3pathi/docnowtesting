@@ -1,6 +1,6 @@
 /**
  * Every-minute consultation timers: settle no-shows and close calls the doctor never ended first, then send the WhatsApp messages and
- * push notifications that are due (and P12's follow-up reminders), so a doctor no-show notice can go out in the same run. Every
+ * push notifications that are due (and P12's follow-up, medicine and refill reminders), so a doctor no-show notice can go out in the same run. Every
  * step is safe to run twice.
  */
 import cron from 'node-cron';
@@ -10,6 +10,7 @@ import { closeStaleCalls } from '../modules/consultations/consultations.staleCal
 import { sendDueNotices } from '../modules/consultations/consultations.notifications';
 import { sendDuePushes } from '../modules/consultations/consultations.push';
 import { sendDueFollowUps } from '../modules/consultations/consultations.followUps';
+import { sendDueMedicineReminders } from '../modules/consultations/consultations.medicineReminders';
 import { logAlert, logger } from '../utils/logger';
 
 export async function runConsultTimers() {
@@ -18,10 +19,11 @@ export async function runConsultTimers() {
     const notices = await sendDueNotices();
     const pushes = await sendDuePushes();
     const followUps = await sendDueFollowUps();
-    if (noShows.doctors || noShows.patients || staleCalls.closed || notices.sent || notices.failed || pushes.sent || pushes.failed || followUps.sent || followUps.failed) {
-        logger.info({ noShows, staleCalls, notices, pushes, followUps }, 'consult_timers_run');
+    const medicines = await sendDueMedicineReminders();
+    if (noShows.doctors || noShows.patients || staleCalls.closed || notices.sent || notices.failed || pushes.sent || pushes.failed || followUps.sent || followUps.failed || medicines.sent || medicines.failed) {
+        logger.info({ noShows, staleCalls, notices, pushes, followUps, medicines }, 'consult_timers_run');
     }
-    return { noShows, staleCalls, notices, pushes, followUps };
+    return { noShows, staleCalls, notices, pushes, followUps, medicines };
 }
 
 const redis = process.env.UPSTASH_REDIS_REST_URL

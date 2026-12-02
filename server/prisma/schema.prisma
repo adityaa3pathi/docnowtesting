@@ -142,6 +142,8 @@ model User {
 
   // Mobile push notifications
   pushTokens    PushToken[]
+  notificationPreference NotificationPreference?
+  medicineReminderPlans  MedicineReminderPlan[]
   instantRequests InstantRequest[]
 }
 
@@ -1134,6 +1136,7 @@ model Consultation {
   note          ConsultationNote?
   prescriptions Prescription[]
   notifications ConsultationNotification[]
+  medicineReminderPlans MedicineReminderPlan[]
   attachedReports ConsultationReport[]
   attachments     ConsultationAttachment[]
   consents        ConsultationConsent[]
@@ -1318,6 +1321,36 @@ model ConsultationNotification {
 // ============================================
 // MOBILE PUSH NOTIFICATIONS
 // ============================================
+
+// P12 S2: a person's reminder settings (P14 adds the promotional opt-in here). No row = the defaults.
+// Medicine times are IST wall-clock "HH:MM"; each stays inside its own band (checked by the server).
+model NotificationPreference {
+  userId              String   @id
+  medicineRemindersOn Boolean  @default(true) // off = no medicine or refill reminders at all
+  medicineMorning     String   @default("08:00")
+  medicineAfternoon   String   @default("14:00")
+  medicineNight       String   @default("21:00")
+  updatedAt           DateTime @updatedAt
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// P12 S2: one person opted in to medicine reminders for one consultation's prescription. The
+// schedule itself is worked out from the current prescription each time, so a correction is
+// followed. `endsOn` is the IST day of the last reminder, kept so the job reads only live plans.
+model MedicineReminderPlan {
+  id             String       @id @default(uuid())
+  consultationId String
+  userId         String
+  enabled        Boolean      @default(true)
+  endsOn         DateTime     @db.Date
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  consultation   Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([consultationId, userId])
+  @@index([enabled, endsOn])
+}
 
 // One row per phone. The token is unique, so a phone that signs in to another account moves to it.
 model PushToken {

@@ -16,6 +16,7 @@ import { resolveOrCreateSelfPatient } from '../../utils/patientValidation';
 import type { ConsultationStatus } from './consultations.types';
 import { medicineSchema } from './consultations.medicine';
 import { checkFollowUpDay, followUpRange, noteOut } from './consultations.followUps';
+import { refreshPlanEnds } from './consultations.medicineReminders';
 
 const WRITABLE: ConsultationStatus[] = ['IN_PROGRESS', 'COMPLETED'];
 
@@ -212,14 +213,18 @@ export async function reissuePrescription(doctorId: string, consultationId: stri
     }
     const data = await buildContent(consultationId, input.prescription);
     try {
-        return await prisma.$transaction(async (tx) => {
+        const created = await prisma.$transaction(async (tx) => {
             const voided = await tx.prescription.updateMany({
                 where: { id: c.current!.id, voidedAt: null },
                 data: { voidedAt: now, voidReason: input.reason },
             });
             if (voided.count !== 1) throw new DoctorError(409, 'The prescription changed meanwhile; reload and try again');
-            return tx.prescription.create({ data: { ...data, version: c.current!.version + 1 } });
+            const next = await tx.prescription.create({ data: { ...data, version: c.current!.version + 1 } });
+            // P12 S2: reminder plans follow the corrected course in the same commit, so a longer one never ends early.
+            await refreshPlanEnds(consultationId, tx);
+            return next;
         });
+        return created;
     } catch (e) {
         if (alreadyIssued(e)) throw new DoctorError(409, 'The prescription changed meanwhile; reload and try again');
         throw e;
