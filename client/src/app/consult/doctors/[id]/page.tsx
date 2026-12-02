@@ -26,7 +26,10 @@ const NOTICES: Record<string, string> = {
 function DoctorPage() {
     const { id } = useParams<{ id: string }>();
     const router = useRouter();
-    const notice = NOTICES[useSearchParams().get('notice') ?? ''];
+    const search = useSearchParams();
+    const notice = NOTICES[search.get('notice') ?? ''];
+    // "Book follow-up" (P12) opens this page for the same person; booking keeps them picked.
+    const forPatient = search.get('patientId');
     const { requireAuth } = useAuthGate();
     const doctor = useApi(() => consult.doctor(id), [id]);
     const slotsApi = useApi(() => consult.slots(id), [id]);
@@ -86,7 +89,7 @@ function DoctorPage() {
     const helpsWith = HOME_SPECIALTIES.find((h) => h.match.test(`${d.specialty.slug} ${d.specialty.name}`.toLowerCase()))?.symptoms ?? [];
     const goBook = () => {
         if (!selected) return;
-        requireAuth(() => router.push(`/consult/book?doctorId=${d.id}&slotId=${selected.id}`));
+        requireAuth(() => router.push(`/consult/book?doctorId=${d.id}&slotId=${selected.id}${forPatient ? `&patientId=${encodeURIComponent(forPatient)}` : ''}`));
     };
 
     return (

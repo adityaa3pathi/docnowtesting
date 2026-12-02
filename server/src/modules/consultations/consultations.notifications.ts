@@ -24,7 +24,7 @@ export type FamilyNoticeKind = 'FAMILY_BOOKED' | 'FAMILY_JOIN_NOW' | 'FAMILY_PRE
 type Templates = Partial<Record<NoticeKind | FamilyNoticeKind, string>>;
 type Deps = { db?: PrismaClient; send?: Send; now?: Date; templates?: Templates };
 
-const MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS = 3;
 const REMINDER_LEAD_MS = 60 * 60_000;
 /** The review ask waits a little, so a patient who rates on the summary screen never gets it. */
 export const REVIEW_ASK_DELAY_MS = 30 * 60_000;

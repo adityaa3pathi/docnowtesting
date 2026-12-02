@@ -14,6 +14,7 @@ import { DoctorError } from './doctors.status';
 import { s3AttachmentStorage, type AttachmentStorage } from './consultations.attachments';
 import { DOCTOR_LINK_SECONDS, reportsWhere, type SharedFileKind } from './consultations.records';
 import { vitalsForRecord } from './consultations.vitals';
+import { noteOut } from './consultations.followUps';
 
 export type AdminActor = { adminId: string; adminName: string; ipAddress?: string | null };
 type Deps = { db?: PrismaClient; storage?: AttachmentStorage };
@@ -69,7 +70,7 @@ export async function getPatientRecord(patientId: string, actor: AdminActor, dep
                 id: true, startsAt: true, status: true, type: true, feePaise: true, walletPaise: true, discountPaise: true,
                 cancelReason: true, cancelledBy: true, endedAt: true, recordSharedAt: true, createdAt: true,
                 doctor: { select: { id: true, displayName: true, specialty: { select: { name: true } } } },
-                note: { select: { complaints: true, findings: true, diagnosis: true, advice: true, followUpDays: true } },
+                note: { select: { complaints: true, findings: true, diagnosis: true, advice: true, followUpDays: true, followUpOn: true, followUpNote: true } },
                 prescriptions: { orderBy: { version: 'desc' } },
                 attachments: { orderBy: { createdAt: 'asc' }, select: { id: true, name: true, mimeType: true, sizeBytes: true, createdAt: true } },
                 payments: { orderBy: { createdAt: 'asc' }, select: { id: true, source: true, amountPaise: true, status: true, razorpayPaymentId: true, capturedAt: true } },
@@ -110,8 +111,9 @@ export async function getPatientRecord(patientId: string, actor: AdminActor, dep
         listLimit: RECENT,
         person: health,
         account: { id: user.id, name: user.name, mobile: user.deletedAt ? null : user.mobile, status: user.status, deleted: !!user.deletedAt },
-        consultations: consultations.map(({ prescriptions, attachments, promoCode, ...c }) => ({
+        consultations: consultations.map(({ prescriptions, attachments, promoCode, note, ...c }) => ({
             ...c,
+            note: note && noteOut(note),
             promoCode: promoCode?.code ?? null,
             prescription: prescriptions.find((p) => !p.voidedAt) ?? null,
             voidedPrescriptions: prescriptions.filter((p) => p.voidedAt).map((p) => ({ id: p.id, version: p.version, issuedAt: p.issuedAt, voidedAt: p.voidedAt, voidReason: p.voidReason })),

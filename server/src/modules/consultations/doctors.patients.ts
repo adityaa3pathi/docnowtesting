@@ -47,6 +47,8 @@ export async function listDoctorPatients(doctorId: string, q: z.infer<typeof pat
     };
 }
 
+const dayOf = (d: Date) => d.toISOString().slice(0, 10);
+
 /** One patient: this doctor's own visits with them. Someone they never saw reads as missing. */
 export async function getDoctorPatient(doctorId: string, patientId: string) {
     const visits = await prisma.consultation.findMany({
@@ -55,7 +57,7 @@ export async function getDoctorPatient(doctorId: string, patientId: string) {
         select: {
             id: true, startsAt: true, status: true, type: true,
             slot: { select: { endsAt: true } },
-            note: { select: { complaints: true, diagnosis: true, followUpDays: true } },
+            note: { select: { complaints: true, diagnosis: true, followUpDays: true, followUpOn: true, followUpNote: true } },
             prescriptions: { where: { voidedAt: null }, select: { id: true, version: true, issuedAt: true } },
         },
     });
@@ -66,6 +68,7 @@ export async function getDoctorPatient(doctorId: string, patientId: string) {
         visits: visits.map((v) => ({
             id: v.id, startsAt: v.startsAt, endsAt: v.slot.endsAt, status: v.status, type: v.type,
             complaints: v.note?.complaints ?? null, diagnosis: v.note?.diagnosis ?? null, followUpDays: v.note?.followUpDays ?? null,
+            followUpOn: v.note?.followUpOn ? dayOf(v.note.followUpOn) : null, followUpNote: v.note?.followUpNote ?? null,
             prescription: v.prescriptions[0] ?? null,
         })),
     };

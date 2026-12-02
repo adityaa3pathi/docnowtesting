@@ -1,6 +1,6 @@
 /**
  * Every-minute consultation timers: settle no-shows and close calls the doctor never ended first, then send the WhatsApp messages and
- * push notifications that are due, so a doctor no-show notice can go out in the same run. Every
+ * push notifications that are due (and P12's follow-up reminders), so a doctor no-show notice can go out in the same run. Every
  * step is safe to run twice.
  */
 import cron from 'node-cron';
@@ -9,6 +9,7 @@ import { settleNoShows } from '../modules/consultations/consultations.noShow';
 import { closeStaleCalls } from '../modules/consultations/consultations.staleCalls';
 import { sendDueNotices } from '../modules/consultations/consultations.notifications';
 import { sendDuePushes } from '../modules/consultations/consultations.push';
+import { sendDueFollowUps } from '../modules/consultations/consultations.followUps';
 import { logAlert, logger } from '../utils/logger';
 
 export async function runConsultTimers() {
@@ -16,10 +17,11 @@ export async function runConsultTimers() {
     const staleCalls = await closeStaleCalls();
     const notices = await sendDueNotices();
     const pushes = await sendDuePushes();
-    if (noShows.doctors || noShows.patients || staleCalls.closed || notices.sent || notices.failed || pushes.sent || pushes.failed) {
-        logger.info({ noShows, staleCalls, notices, pushes }, 'consult_timers_run');
+    const followUps = await sendDueFollowUps();
+    if (noShows.doctors || noShows.patients || staleCalls.closed || notices.sent || notices.failed || pushes.sent || pushes.failed || followUps.sent || followUps.failed) {
+        logger.info({ noShows, staleCalls, notices, pushes, followUps }, 'consult_timers_run');
     }
-    return { noShows, staleCalls, notices, pushes };
+    return { noShows, staleCalls, notices, pushes, followUps };
 }
 
 const redis = process.env.UPSTASH_REDIS_REST_URL

@@ -22,6 +22,7 @@ import { recordSharingView, writeRecordSharing, type ShareMeta } from './consult
 import { overallRefundStatus } from './consultations.refunds';
 import { INSTANT, claimInstantSlot, instantForBooking, instantRules } from './consultations.instant';
 import { bookingReviewState } from './consultations.reviews';
+import { followUpView } from './consultations.followUps';
 
 export const MAX_OPEN_HOLDS_PER_USER = 3;
 export const MAX_OPEN_HOLDS_PER_DOCTOR = 1;
@@ -288,7 +289,7 @@ const viewInclude = {
     payments: { orderBy: { createdAt: 'desc' as const } },
     refunds: { orderBy: { createdAt: 'desc' as const } },
     prescriptions: { where: { voidedAt: null }, select: { id: true } },
-    note: { select: { id: true, advice: true } },
+    note: { select: { id: true, advice: true, followUpOn: true, followUpNote: true, followUpDays: true } },
     promoCode: { select: { code: true } },
 } satisfies Prisma.ConsultationInclude;
 
@@ -411,10 +412,14 @@ export async function getBooking(userId: string, consultationId: string, db: Pri
     if (!access) throw new DoctorError(404, 'Not found');
     const documents = () => attachmentsFor(c.id, { db, storage });
     const review = () => bookingReviewState(c, { db });
-    if (access.kind === 'booker') return { ...toView(c), attachments: await documents(), recordSharing: await recordSharingView(c, db), review: await review() };
+    const followUp = () => followUpView(c, db);
+    if (access.kind === 'booker') {
+        return { ...toView(c), attachments: await documents(), recordSharing: await recordSharingView(c, db), review: await review(), followUp: await followUp() };
+    }
     if (c.status === 'PENDING_PAYMENT' || c.status === 'EXPIRED') throw new DoctorError(404, 'Not found');
     if (access.kind === 'family-pending') return familyView(c, false);
-    return { ...familyView(c, true), attachments: await documents(), recordSharing: await recordSharingView(c, db), review: await review() };
+    // The accepted family member sees the doctor's follow-up too; booking it stays with the booker.
+    return { ...familyView(c, true), attachments: await documents(), recordSharing: await recordSharingView(c, db), review: await review(), followUp: await followUp() };
 }
 
 /** The booker's own consultations plus those booked for them by family, newest first. */

@@ -22,6 +22,7 @@ import { canSeeClinical, resolveAccess } from './consultations.family';
 import { MAX_ATTACHMENT_BYTES, cleanFileName, s3AttachmentStorage, sniffType, type AttachmentStorage } from './consultations.attachments';
 import type { ConsultationStatus } from './consultations.types';
 import { vitalsForRecord } from './consultations.vitals';
+import { noteOut } from './consultations.followUps';
 
 /** Which consent wording the patient was shown. Bump it whenever the text changes. */
 export const RECORD_SHARE_VERSION = 'record-share-v2';
@@ -263,7 +264,7 @@ export async function getSharedRecord(doctorId: string, consultationId: string, 
             select: {
                 id: true, startsAt: true, type: true,
                 doctor: { select: { displayName: true, specialty: { select: { name: true } } } },
-                note: { select: { complaints: true, findings: true, diagnosis: true, advice: true, followUpDays: true } },
+                note: { select: { complaints: true, findings: true, diagnosis: true, advice: true, followUpDays: true, followUpOn: true, followUpNote: true } },
                 prescriptions: { where: { voidedAt: null }, take: 1 },
                 attachments: { orderBy: { createdAt: 'asc' }, select: { id: true, name: true, mimeType: true, sizeBytes: true, createdAt: true } },
             },
@@ -299,7 +300,7 @@ export async function getSharedRecord(doctorId: string, consultationId: string, 
             type: p.type,
             doctorName: p.doctor.displayName,
             specialty: p.doctor.specialty.name,
-            note: p.note,
+            note: p.note && noteOut(p.note),
             prescription: p.prescriptions[0] ?? null,
             attachments: p.attachments.map(file),
         })),
