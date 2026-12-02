@@ -42,16 +42,16 @@ enum RewardStatus {
 }
 
 enum PaymentStatus {
-  INITIATED       // Order created, awaiting payment
-  AUTHORIZED      // Payment verified, partner booking pending
-  PAID            // Zero-amount: fully covered by wallet/promo
-  PROCESSING      // Claimed by finalization service/reconciler
-  CONFIRMED       // Partner booking success & payment success
-  PARTNER_FAILED  // Payment OK, partner API failed
-  FAILED          // Payment failed or signature invalid
-  CANCELLED       // User cancelled or system rollback
-  EXPIRED         // Abandoned: no payment within TTL
-  REFUNDED        // Max partner retries exhausted, money returned
+  INITIATED // Order created, awaiting payment
+  AUTHORIZED // Payment verified, partner booking pending
+  PAID // Zero-amount: fully covered by wallet/promo
+  PROCESSING // Claimed by finalization service/reconciler
+  CONFIRMED // Partner booking success & payment success
+  PARTNER_FAILED // Payment OK, partner API failed
+  FAILED // Payment failed or signature invalid
+  CANCELLED // User cancelled or system rollback
+  EXPIRED // Abandoned: no payment within TTL
+  REFUNDED // Max partner retries exhausted, money returned
 }
 
 enum ManagerOrderStatus {
@@ -83,86 +83,87 @@ enum CorporateInquiryStatus {
 // ============================================
 
 model User {
-  id            String     @id @default(uuid())
-  name          String?
-  email         String?    @unique
-  mobile        String     @unique
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
-  isVerified    Boolean    @default(false)
+  id                         String    @id @default(uuid())
+  name                       String?
+  email                      String?   @unique
+  mobile                     String    @unique
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+  isVerified                 Boolean   @default(false)
   // NMC telemedicine consent ticked at sign-up; covers the account holder's own consultations.
   telemedicineConsentAt      DateTime?
   telemedicineConsentVersion String?
-  gender        String?
-  age           Int?
-  dob           DateTime?
-  password      String?
-  
+  gender                     String?
+  age                        Int?
+  dob                        DateTime?
+  password                   String?
+
   // New fields for Admin & Referral
-  role          Role       @default(USER)
-  status        UserStatus @default(ACTIVE)
-  referralCode  String?    @unique
-  referredById  String?
-  
+  role         Role       @default(USER)
+  status       UserStatus @default(ACTIVE)
+  referralCode String?    @unique
+  referredById String?
+
   // Relations
-  addresses     Address[]
-  bookings      Booking[]
-  patients      Patient[]
-  cart          Cart?
-  wallet        Wallet?
-  referredBy    User?      @relation("Referrals", fields: [referredById], references: [id])
-  referrals     User[]     @relation("Referrals")
-  referralRewardsEarned ReferralReward[] @relation("ReferrerRewards")
-  auditLogs     AdminAuditLog[]
-  promoRedemptions PromoRedemption[]
-  managerOrders           ManagerOrder[] @relation("ManagerOrders")
-  customerOrders          ManagerOrder[] @relation("CustomerOrders")
-  managerCreatedBookings  Booking[]      @relation("ManagerCreatedBookings")
+  addresses              Address[]
+  bookings               Booking[]
+  patients               Patient[]
+  cart                   Cart?
+  wallet                 Wallet?
+  referredBy             User?             @relation("Referrals", fields: [referredById], references: [id])
+  referrals              User[]            @relation("Referrals")
+  referralRewardsEarned  ReferralReward[]  @relation("ReferrerRewards")
+  auditLogs              AdminAuditLog[]
+  promoRedemptions       PromoRedemption[]
+  managerOrders          ManagerOrder[]    @relation("ManagerOrders")
+  customerOrders         ManagerOrder[]    @relation("CustomerOrders")
+  managerCreatedBookings Booking[]         @relation("ManagerCreatedBookings")
 
   // Session management
-  tokenVersion  Int        @default(0)   // Increment to force-logout all sessions
-  sessions      Session[]
+  tokenVersion Int       @default(0) // Increment to force-logout all sessions
+  sessions     Session[]
   // Set when the person deleted their account in the app: contact details are wiped and the
   // account is blocked; clinical and financial records the law requires us to keep stay de-identified.
-  deletedAt     DateTime?
+  deletedAt    DateTime?
 
   // AI Support Agent
   supportConversations SupportConversation[]
 
   // Doctor Consultation
-  doctorProfile DoctorProfile?
-  consultations Consultation[]
-  familyLinkedPatients Patient[] @relation("FamilyLinkedPatients")
+  doctorProfile           DoctorProfile?
+  consultations           Consultation[]
+  familyLinkedPatients    Patient[]                @relation("FamilyLinkedPatients")
   consultationAttachments ConsultationAttachment[]
-  patientDocuments PatientDocument[]
-  vitalReadings    VitalReading[]
-  doctorReviews    DoctorReview[]
-  appReview        AppReview?
-  periodLogs       PeriodLog[]
+  patientDocuments        PatientDocument[]
+  vitalReadings           VitalReading[]
+  doctorReviews           DoctorReview[]
+  appReview               AppReview?
+  periodLogs              PeriodLog[]
 
   // Mobile push notifications
-  pushTokens    PushToken[]
+  pushTokens             PushToken[]
   notificationPreference NotificationPreference?
+  notificationConsents   NotificationConsentEvent[]
   medicineReminderPlans  MedicineReminderPlan[]
-  instantRequests InstantRequest[]
+  instantRequests        InstantRequest[]
 }
 
 model Session {
   id               String    @id @default(uuid())
   userId           String
-  refreshTokenHash String              // SHA-256 hash of the refresh token
-  familyId         String              // Groups tokens in a rotation chain
+  refreshTokenHash String // SHA-256 hash of the refresh token
+  familyId         String // Groups tokens in a rotation chain
   expiresAt        DateTime
-  revokedAt        DateTime?           // Non-null = revoked
-  replacedById     String?   @unique   // Points to next token in rotation chain
+  revokedAt        DateTime? // Non-null = revoked
+  replacedById     String?   @unique // Points to next token in rotation chain
   createdAt        DateTime  @default(now())
   ipAddress        String?
   userAgent        String?
   clientType       String    @default("web") // "web" or "mobile"
 
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  replacedBy       Session?  @relation("TokenRotation", fields: [replacedById], references: [id])
-  replacesSession  Session?  @relation("TokenRotation")
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy      Session? @relation("TokenRotation", fields: [replacedById], references: [id])
+  replacesSession Session? @relation("TokenRotation")
 
   @@index([userId, revokedAt])
   @@index([familyId])
@@ -180,40 +181,40 @@ model OTP {
 }
 
 model Patient {
-  id           String        @id @default(uuid())
-  userId       String
-  name         String
-  relation     String
-  age          Int
-  gender       String
-  dob          DateTime?
+  id       String    @id @default(uuid())
+  userId   String
+  name     String
+  relation String
+  age      Int
+  gender   String
+  dob      DateTime?
 
   // Assisted family consultations. `phone` is the family member's own 10-digit mobile; whoever
   // signs in with it sees consultations booked for this person, and gets clinical access only
   // after accepting once ("Aditya booked this for you, is this you?"), so a mistyped number
   // never exposes health details. Changing the phone clears the link.
-  phone              String?
-  preferredLanguage  String    @default("hi") // hi | en
-  bloodGroup         String?
-  allergies          String[]  @default([])
+  phone                String?
+  preferredLanguage    String    @default("hi") // hi | en
+  bloodGroup           String?
+  allergies            String[]  @default([])
   // Set when the allergies were confirmed (a list, or "no known allergies"). Null with an empty
   // list means nobody has asked yet, which the doctor sees as "not confirmed".
   allergiesConfirmedAt DateTime?
-  chronicConditions  String[]  @default([])
-  currentMedications String[]  @default([])
-  linkedUserId       String?
-  linkedAt           DateTime?
-  linkDeclinedAt     DateTime?
+  chronicConditions    String[]  @default([])
+  currentMedications   String[]  @default([])
+  linkedUserId         String?
+  linkedAt             DateTime?
+  linkDeclinedAt       DateTime?
 
-  bookingItems BookingItem[]
-  cartItems    CartItem[]
-  consultations Consultation[]
-  documents    PatientDocument[]
-  vitalReadings VitalReading[]
-  periodLogs   PeriodLog[]
+  bookingItems    BookingItem[]
+  cartItems       CartItem[]
+  consultations   Consultation[]
+  documents       PatientDocument[]
+  vitalReadings   VitalReading[]
+  periodLogs      PeriodLog[]
   instantRequests InstantRequest[]
-  user         User          @relation(fields: [userId], references: [id])
-  linkedUser   User?         @relation("FamilyLinkedPatients", fields: [linkedUserId], references: [id])
+  user            User              @relation(fields: [userId], references: [id])
+  linkedUser      User?             @relation("FamilyLinkedPatients", fields: [linkedUserId], references: [id])
 
   @@index([phone])
   @@index([linkedUserId])
@@ -236,11 +237,11 @@ model Booking {
   id                String        @id @default(uuid())
   userId            String
   partnerBookingId  String?
-  partnerStatus     String?           // Raw Healthians BS code (e.g. "BS008")
+  partnerStatus     String? // Raw Healthians BS code (e.g. "BS008")
   status            String
   slotDate          String
   slotTime          String
-  partnerSlotId     String?       // Actual Healthians slot stm_id
+  partnerSlotId     String? // Actual Healthians slot stm_id
   totalAmount       Float
   paymentStatus     PaymentStatus @default(INITIATED)
   razorpayOrderId   String?       @unique
@@ -248,59 +249,59 @@ model Booking {
   paidAt            DateTime?
   // ONLINE, or PAY_ON_COLLECTION: the Healthians collector takes finalAmount at the home visit.
   paymentMethod     String        @default("ONLINE")
-  collectedAt       DateTime?     // pay on collection: when Healthians reported the money taken
+  collectedAt       DateTime? // pay on collection: when Healthians reported the money taken
   collectedAmount   Float?
   partnerError      String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   addressId         String?
-  billingName       String?           // Optional billing name for invoice
-  billingGender     String?           // Gender of billing person (for Healthians)
-  idempotencyKey    String?       @unique  // Prevent double-initiate
+  billingName       String? // Optional billing name for invoice
+  billingGender     String? // Gender of billing person (for Healthians)
+  idempotencyKey    String?       @unique // Prevent double-initiate
   address           Address?      @relation(fields: [addressId], references: [id])
 
   // Camp support
-  campId            String?
-  camp              Camp?         @relation(fields: [campId], references: [id])
+  campId String?
+  camp   Camp?   @relation(fields: [campId], references: [id])
 
-  createdByManagerId   String?       // Reference to manager who created this
-  managerOrder         ManagerOrder? // One-to-one relation
-  creatorUser          User?         @relation("ManagerCreatedBookings", fields: [createdByManagerId], references: [id])
+  createdByManagerId String? // Reference to manager who created this
+  managerOrder       ManagerOrder? // One-to-one relation
+  creatorUser        User?         @relation("ManagerCreatedBookings", fields: [createdByManagerId], references: [id])
 
   // Leased atomic claim fields
-  processingAttemptId  String?       // UUID lease token — set during PROCESSING claim
-  processingStartedAt  DateTime?     // When PROCESSING was claimed — used for stale lease detection
+  processingAttemptId String? // UUID lease token — set during PROCESSING claim
+  processingStartedAt DateTime? // When PROCESSING was claimed — used for stale lease detection
 
   // Address snapshot — immutable copy of address at booking time
-  addressLine       String?
-  addressCity       String?
-  addressPincode    String?
-  addressLat        String?
-  addressLong       String?
+  addressLine    String?
+  addressCity    String?
+  addressPincode String?
+  addressLat     String?
+  addressLong    String?
 
-  user              User          @relation(fields: [userId], references: [id])
-  items             BookingItem[]
-  reports           Report[]
-  rescheduledToId   String?       @unique
-  partnerRetry      PartnerRetry?
+  user            User          @relation(fields: [userId], references: [id])
+  items           BookingItem[]
+  reports         Report[]
+  rescheduledToId String?       @unique
+  partnerRetry    PartnerRetry?
 
   // Phlebo tracking (from Healthians webhook)
   phleboName        String?
-  phleboPhone       String?           // Masked number
+  phleboPhone       String? // Masked number
   phleboTrackingUrl String?
 
   // Price Breakdown
-  discountAmount    Float         @default(0)
-  walletAmount      Float         @default(0)
-  finalAmount       Float         @default(0)
-  
-  promoCodeId       String?
-  promoCode         PromoCode?    @relation(fields: [promoCodeId], references: [id])
-  redemption        PromoRedemption?
+  discountAmount Float @default(0)
+  walletAmount   Float @default(0)
+  finalAmount    Float @default(0)
 
-  @@index([paymentStatus, updatedAt])     // Reconciler queries
-  @@index([userId, paymentStatus])        // Active booking check
-  @@index([partnerStatus])               // Webhook/reconciler/debug queries
+  promoCodeId String?
+  promoCode   PromoCode?       @relation(fields: [promoCodeId], references: [id])
+  redemption  PromoRedemption?
+
+  @@index([paymentStatus, updatedAt]) // Reconciler queries
+  @@index([userId, paymentStatus]) // Active booking check
+  @@index([partnerStatus]) // Webhook/reconciler/debug queries
 }
 
 model BookingItem {
@@ -316,19 +317,19 @@ model BookingItem {
 }
 
 model Report {
-  id               String    @id @default(uuid())
+  id               String               @id @default(uuid())
   bookingId        String
-  vendorCustomerId String    @default("")      // Healthians vendor_customer_id → maps to patient
-  sourceUrl        String                      // Original signed URL (expires, for debug/retry)
-  storageKey       String?                     // Canonical: "reports/{bookingId}/{id}.pdf"
-  fetchStatus      String    @default("PENDING") // PENDING | STORED | FAILED
-  fetchError       String?                     // Last error if download failed
-  fetchedAt        DateTime?                   // When we successfully stored the file
-  isFullReport     Boolean   @default(false)   // Healthians full_report flag
-  verifiedAt       DateTime?                   // From Healthians verified_at
-  fileSize         Int?                        // PDF file size in bytes
-  generatedAt      DateTime  @default(now())
-  booking          Booking   @relation(fields: [bookingId], references: [id])
+  vendorCustomerId String               @default("") // Healthians vendor_customer_id → maps to patient
+  sourceUrl        String // Original signed URL (expires, for debug/retry)
+  storageKey       String? // Canonical: "reports/{bookingId}/{id}.pdf"
+  fetchStatus      String               @default("PENDING") // PENDING | STORED | FAILED
+  fetchError       String? // Last error if download failed
+  fetchedAt        DateTime? // When we successfully stored the file
+  isFullReport     Boolean              @default(false) // Healthians full_report flag
+  verifiedAt       DateTime? // From Healthians verified_at
+  fileSize         Int? // PDF file size in bytes
+  generatedAt      DateTime             @default(now())
+  booking          Booking              @relation(fields: [bookingId], references: [id])
   notifications    ReportNotification[]
   consultations    ConsultationReport[]
 
@@ -426,19 +427,19 @@ model WalletLedger {
   id            String     @id @default(uuid())
   walletId      String
   type          LedgerType
-  amount        Float      // Actual signed amount (+/-)
-  balanceAfter  Float      // Running balance after this transaction
+  amount        Float // Actual signed amount (+/-)
+  balanceAfter  Float // Running balance after this transaction
   description   String
-  referenceType String?    // REFERRAL | TOPUP | REFUND | ORDER | ADMIN
-  referenceId   String?    // ID of related entity
+  referenceType String? // REFERRAL | TOPUP | REFUND | ORDER | ADMIN
+  referenceId   String? // ID of related entity
   createdAt     DateTime   @default(now())
-  createdById   String?    // Admin userId for adjustments
+  createdById   String? // Admin userId for adjustments
   ipAddress     String?
-  
-  wallet        Wallet     @relation(fields: [walletId], references: [id])
-  
-  @@index([walletId, createdAt])
+
+  wallet Wallet @relation(fields: [walletId], references: [id])
+
   @@unique([referenceType, referenceId]) // Prevent double-refund at DB level
+  @@index([walletId, createdAt])
 }
 
 // ============================================
@@ -452,13 +453,13 @@ model ReferralReward {
   rewardType      RewardType
   amount          Float
   status          RewardStatus @default(PENDING)
-  triggerEvent    String       // SIGNUP | FIRST_ORDER_COMPLETE
-  triggerEntityId String?      // bookingId for order completion
+  triggerEvent    String // SIGNUP | FIRST_ORDER_COMPLETE
+  triggerEntityId String? // bookingId for order completion
   processedAt     DateTime?
   createdAt       DateTime     @default(now())
-  
-  referrer        User         @relation("ReferrerRewards", fields: [referrerId], references: [id])
-  
+
+  referrer User @relation("ReferrerRewards", fields: [referrerId], references: [id])
+
   @@unique([referrerId, refereeId, rewardType])
   @@index([refereeId, rewardType])
 }
@@ -472,7 +473,7 @@ model SystemConfig {
   key       String   @unique
   value     String
   updatedAt DateTime @updatedAt
-  updatedBy String?  // Admin userId who last updated
+  updatedBy String? // Admin userId who last updated
 }
 
 // ============================================
@@ -483,17 +484,17 @@ model AdminAuditLog {
   id            String   @id @default(uuid())
   adminId       String
   adminName     String
-  action        String   // WALLET_CREDIT | WALLET_DEBIT | CONFIG_UPDATE | USER_BLOCK etc.
-  entity        String   // User | Wallet | Config | Order
+  action        String // WALLET_CREDIT | WALLET_DEBIT | CONFIG_UPDATE | USER_BLOCK etc.
+  entity        String // User | Wallet | Config | Order
   targetId      String?
   oldValue      Json?
   newValue      Json?
   ipAddress     String?
   isDestructive Boolean  @default(false)
   createdAt     DateTime @default(now())
-  
-  admin         User     @relation(fields: [adminId], references: [id])
-  
+
+  admin User @relation(fields: [adminId], references: [id])
+
   @@index([adminId, createdAt])
   @@index([entity, targetId])
 }
@@ -503,10 +504,10 @@ model AdminAuditLog {
 // ============================================
 
 model WebhookEvent {
-  eventId   String   @id  // Razorpay event ID - unique by design
+  eventId   String   @id // Razorpay event ID - unique by design
   processed Boolean  @default(true)
   createdAt DateTime @default(now())
-  
+
   @@index([createdAt])
 }
 
@@ -515,18 +516,18 @@ model WebhookEvent {
 // ============================================
 
 model WebhookEventV2 {
-  id           String   @id @default(uuid())
-  payloadHash  String   @unique              // SHA-256 of raw body
-  source       String                        // "razorpay" | "healthians"
-  eventType    String?                       // e.g. "status_updated", "report_uploaded"
-  bookingId    String?                       // Partner booking ID for cross-ref
-  rawPayload   Json?                         // Full payload for replay/debugging
-  processed    Boolean  @default(false)      // false until business logic completes
-  createdAt    DateTime @default(now())
+  id          String   @id @default(uuid())
+  payloadHash String   @unique // SHA-256 of raw body
+  source      String // "razorpay" | "healthians"
+  eventType   String? // e.g. "status_updated", "report_uploaded"
+  bookingId   String? // Partner booking ID for cross-ref
+  rawPayload  Json? // Full payload for replay/debugging
+  processed   Boolean  @default(false) // false until business logic completes
+  createdAt   DateTime @default(now())
 
   @@index([source, createdAt])
   @@index([bookingId])
-  @@index([processed, createdAt])            // Dead-letter detection
+  @@index([processed, createdAt]) // Dead-letter detection
 }
 
 // ============================================
@@ -534,32 +535,32 @@ model WebhookEventV2 {
 // ============================================
 
 model PromoCode {
-  id              String   @id @default(uuid())
-  code            String   @unique // Case-insensitive storage (uppercase)
-  description     String?
-  discountType    DiscountType
-  discountValue   Float
-  maxDiscount     Float?   // Cap for percentage discount
-  minOrderValue   Float    @default(0)
-  
-  maxRedemptions  Int?     // Global limit (null = unlimited)
-  maxPerUser      Int      @default(1) // Per-user limit (how many times each user can redeem)
-  redeemedCount   Int      @default(0) // Atomic counter
-  
-  startsAt        DateTime @default(now())
-  expiresAt       DateTime?
-  isActive        Boolean  @default(true)
-  
-  // Where the code can be used. Codes made before consultations had promos are LAB.
-  appliesTo       PromoAppliesTo @default(LAB)
-  // Consultations only: limited to these doctors / specialties (none = any doctor).
-  scopes          PromoCodeScope[]
+  id            String       @id @default(uuid())
+  code          String       @unique // Case-insensitive storage (uppercase)
+  description   String?
+  discountType  DiscountType
+  discountValue Float
+  maxDiscount   Float? // Cap for percentage discount
+  minOrderValue Float        @default(0)
 
-  redemptions     PromoRedemption[]
-  bookings        Booking[]
-  consultations   Consultation[]
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  maxRedemptions Int? // Global limit (null = unlimited)
+  maxPerUser     Int  @default(1) // Per-user limit (how many times each user can redeem)
+  redeemedCount  Int  @default(0) // Atomic counter
+
+  startsAt  DateTime  @default(now())
+  expiresAt DateTime?
+  isActive  Boolean   @default(true)
+
+  // Where the code can be used. Codes made before consultations had promos are LAB.
+  appliesTo PromoAppliesTo   @default(LAB)
+  // Consultations only: limited to these doctors / specialties (none = any doctor).
+  scopes    PromoCodeScope[]
+
+  redemptions   PromoRedemption[]
+  bookings      Booking[]
+  consultations Consultation[]
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
 }
 
 enum PromoAppliesTo {
@@ -572,11 +573,11 @@ enum PromoAppliesTo {
 // a raw-SQL CHECK). A consultation matches when its doctor or the doctor's specialty is listed.
 // The consult-home concern tiles each map to a specialty, so a specialty also covers a "symptom".
 model PromoCodeScope {
-  id          String         @id @default(uuid())
+  id          String   @id @default(uuid())
   promoCodeId String
   doctorId    String?
   specialtyId String?
-  createdAt   DateTime       @default(now())
+  createdAt   DateTime @default(now())
 
   promoCode PromoCode      @relation(fields: [promoCodeId], references: [id], onDelete: Cascade)
   doctor    DoctorProfile? @relation(fields: [doctorId], references: [id], onDelete: Cascade)
@@ -589,18 +590,18 @@ model PromoCodeScope {
 }
 
 model PromoRedemption {
-  id          String    @id @default(uuid())
-  userId      String
-  promoCodeId String
-  bookingId   String?   @unique // Optional if redemption happens before booking creation, but usually locked to booking
-  consultationId String? @unique // a consultation's use of the code (a redemption has a booking or a consultation)
-  redeemedAt  DateTime  @default(now())
-  
-  user        User      @relation(fields: [userId], references: [id])
-  promoCode   PromoCode @relation(fields: [promoCodeId], references: [id])
-  booking     Booking?  @relation(fields: [bookingId], references: [id])
+  id             String   @id @default(uuid())
+  userId         String
+  promoCodeId    String
+  bookingId      String?  @unique // Optional if redemption happens before booking creation, but usually locked to booking
+  consultationId String?  @unique // a consultation's use of the code (a redemption has a booking or a consultation)
+  redeemedAt     DateTime @default(now())
+
+  user         User          @relation(fields: [userId], references: [id])
+  promoCode    PromoCode     @relation(fields: [promoCodeId], references: [id])
+  booking      Booking?      @relation(fields: [bookingId], references: [id])
   consultation Consultation? @relation(fields: [consultationId], references: [id])
-  
+
   @@index([userId, promoCodeId])
 }
 
@@ -637,44 +638,44 @@ enum CatalogItemType {
 }
 
 model CatalogItem {
-  id               String             @id @default(uuid())
-  partnerCode      String             @unique   // Healthians deal_id — canonical key
-  name             String
-  searchName       String             @default("")  // Lowercase, stripped of hyphens/spaces/special chars for fuzzy search
-  type             CatalogItemType    @default(TEST)
-  
+  id          String          @id @default(uuid())
+  partnerCode String          @unique // Healthians deal_id — canonical key
+  name        String
+  searchName  String          @default("") // Lowercase, stripped of hyphens/spaces/special chars for fuzzy search
+  type        CatalogItemType @default(TEST)
+
   // Pricing: manager-set
-  partnerPrice     Float              // Healthians base price (reference only)
-  displayPrice     Float              // Manager price shown to users
-  discountedPrice  Float?             // Optional sale price
-  
+  partnerPrice    Float // Healthians base price (reference only)
+  displayPrice    Float // Manager price shown to users
+  discountedPrice Float? // Optional sale price
+
   // Metadata
-  description      String?
-  parameters       String?            // e.g. "Includes 60+ parameters"
-  sampleType       String?            // e.g. "Blood"
-  reportTime       String?            // e.g. "24-48 hours"
-  purpose          String?            // Manager-written "What it's for"; catalog sync never writes it
-  fastingOverride     String?         // Manager correction of Healthians' fasting: "Required" | "Not Required"; catalog sync never writes it
-  fastingTimeOverride String?         // With fastingOverride "Required", e.g. "12 hour(s)"; null otherwise
-  searchPurpose    String             @default("")  // Lowercase, stripped of hyphens/spaces/special chars for fuzzy search
-  partnerData      Json?              // Raw Healthians response for reference
-  detailsData      Json?              // Cached normalized Healthians detail metadata for cards/detail pages
-  detailsFetchedAt DateTime?
-  detailsFetchStatus String?
-  detailsFetchError  String?
-  
-  isEnabled        Boolean            @default(true)
-  
+  description         String?
+  parameters          String? // e.g. "Includes 60+ parameters"
+  sampleType          String? // e.g. "Blood"
+  reportTime          String? // e.g. "24-48 hours"
+  purpose             String? // Manager-written "What it's for"; catalog sync never writes it
+  fastingOverride     String? // Manager correction of Healthians' fasting: "Required" | "Not Required"; catalog sync never writes it
+  fastingTimeOverride String? // With fastingOverride "Required", e.g. "12 hour(s)"; null otherwise
+  searchPurpose       String    @default("") // Lowercase, stripped of hyphens/spaces/special chars for fuzzy search
+  partnerData         Json? // Raw Healthians response for reference
+  detailsData         Json? // Cached normalized Healthians detail metadata for cards/detail pages
+  detailsFetchedAt    DateTime?
+  detailsFetchStatus  String?
+  detailsFetchError   String?
+
+  isEnabled Boolean @default(true)
+
   // Landing page featured controls
-  isFeatured       Boolean            @default(false)
-  featuredOrder    Int?               // Lower = appears first on landing page
-  
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
-  
-  categories       CatalogItemCategory[]
-  campItems        CampCatalogItem[]
-  
+  isFeatured    Boolean @default(false)
+  featuredOrder Int? // Lower = appears first on landing page
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  categories CatalogItemCategory[]
+  campItems  CampCatalogItem[]
+
   @@index([isEnabled])
   @@index([type, isEnabled])
   @@index([isFeatured, type, featuredOrder])
@@ -683,51 +684,52 @@ model CatalogItem {
 }
 
 model Category {
-  id          String              @id @default(uuid())
-  name        String              @unique
-  slug        String              @unique
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
   description String?
-  sortOrder   Int                 @default(0)
-  isActive    Boolean             @default(true)
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
-  
-  items       CatalogItemCategory[]
-  
+  sortOrder   Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  items CatalogItemCategory[]
+
   @@index([isActive, sortOrder])
 }
 
 model CatalogItemCategory {
-  id            String      @id @default(uuid())
+  id            String @id @default(uuid())
   catalogItemId String
   categoryId    String
-  sortOrder     Int         @default(0)
-  
-  catalogItem   CatalogItem @relation(fields: [catalogItemId], references: [id], onDelete: Cascade)
-  category      Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
-  
+  sortOrder     Int    @default(0)
+
+  catalogItem CatalogItem @relation(fields: [catalogItemId], references: [id], onDelete: Cascade)
+  category    Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
   @@unique([catalogItemId, categoryId])
   @@index([categoryId, sortOrder])
 }
-model ManagerOrder {
-  id              String             @id @default(uuid())
-  bookingId       String             @unique
-  managerId       String
-  customerId      String
-  status          ManagerOrderStatus @default(CREATED)
-  collectionMode  CollectionMode?
-  totalAmount     Float
-  razorpayLinkId  String?
-  razorpayLinkUrl String?
-  confirmedAt     DateTime?
-  cancelledAt     DateTime?
-  cancellationReason String?
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
 
-  booking         Booking            @relation(fields: [bookingId], references: [id])
-  manager         User               @relation("ManagerOrders", fields: [managerId], references: [id])
-  customer        User               @relation("CustomerOrders", fields: [customerId], references: [id])
+model ManagerOrder {
+  id                 String             @id @default(uuid())
+  bookingId          String             @unique
+  managerId          String
+  customerId         String
+  status             ManagerOrderStatus @default(CREATED)
+  collectionMode     CollectionMode?
+  totalAmount        Float
+  razorpayLinkId     String?
+  razorpayLinkUrl    String?
+  confirmedAt        DateTime?
+  cancelledAt        DateTime?
+  cancellationReason String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  booking  Booking @relation(fields: [bookingId], references: [id])
+  manager  User    @relation("ManagerOrders", fields: [managerId], references: [id])
+  customer User    @relation("CustomerOrders", fields: [customerId], references: [id])
 
   @@index([managerId, status])
   @@index([customerId])
@@ -738,22 +740,22 @@ model ManagerOrder {
 // ============================================
 
 model Camp {
-  id          String            @id @default(uuid())
+  id          String   @id @default(uuid())
   name        String
   description String?
-  location    String            // Physical venue address
+  location    String // Physical venue address
   city        String
   pincode     String
   startDate   DateTime
   endDate     DateTime
-  price       Float             // Single patient price
-  familyPrice Float             // Family/group price (2+ patients)
-  isActive    Boolean           @default(true)
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  price       Float // Single patient price
+  familyPrice Float // Family/group price (2+ patients)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  items       CampCatalogItem[]
-  bookings    Booking[]
+  items    CampCatalogItem[]
+  bookings Booking[]
 
   @@index([isActive, startDate])
   @@index([city])
@@ -805,16 +807,16 @@ model HeroSlide {
 // ============================================
 
 model KnowledgeChunk {
-  id         String                          @id @default(uuid())
-  source     String                          // "catalog" | "faq" | "policy" | "booking_help"
-  sourceId   String?                         // CatalogItem.id for catalog chunks; null for static docs
-  title      String
-  content    String                          // The actual text chunk (200-500 tokens)
-  embedding  Unsupported("vector(768)")?     // Gemini text-embedding-004 = 768 dims
-  metadata   Json?                           // Structured data: { price, type, partnerCode, ... }
-  version    Int              @default(1)    // For re-embedding tracking
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
+  id        String                      @id @default(uuid())
+  source    String // "catalog" | "faq" | "policy" | "booking_help"
+  sourceId  String? // CatalogItem.id for catalog chunks; null for static docs
+  title     String
+  content   String // The actual text chunk (200-500 tokens)
+  embedding Unsupported("vector(768)")? // Gemini text-embedding-004 = 768 dims
+  metadata  Json? // Structured data: { price, type, partnerCode, ... }
+  version   Int                         @default(1) // For re-embedding tracking
+  createdAt DateTime                    @default(now())
+  updatedAt DateTime                    @updatedAt
 
   @@index([source])
   @@index([sourceId])
@@ -823,13 +825,13 @@ model KnowledgeChunk {
 model SupportConversation {
   id        String   @id @default(uuid())
   userId    String
-  status    String   @default("ACTIVE")      // ACTIVE | RESOLVED | ESCALATED
-  summary   String?                          // Auto-generated topic summary
+  status    String   @default("ACTIVE") // ACTIVE | RESOLVED | ESCALATED
+  summary   String? // Auto-generated topic summary
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  messages  SupportMessage[]
-  user      User     @relation(fields: [userId], references: [id])
+  messages SupportMessage[]
+  user     User             @relation(fields: [userId], references: [id])
 
   @@index([userId, status])
   @@index([createdAt])
@@ -838,23 +840,22 @@ model SupportConversation {
 model SupportMessage {
   id              String   @id @default(uuid())
   conversationId  String
-  role            String                     // "user" | "assistant" | "system"
+  role            String // "user" | "assistant" | "system"
   content         String
-  sources         Json?                      // Retrieved chunks used
-  actionsTaken    Json?                      // Actions executed
-  verifierVerdict String?                    // GROUNDED | PARTIALLY_GROUNDED | UNGROUNDED
+  sources         Json? // Retrieved chunks used
+  actionsTaken    Json? // Actions executed
+  verifierVerdict String? // GROUNDED | PARTIALLY_GROUNDED | UNGROUNDED
   wasAbstained    Boolean  @default(false)
   tokenCount      Int?
   latencyMs       Int?
   langfuseTraceId String?
-  feedbackScore   Int?                       // 1 = thumbs down, 5 = thumbs up
+  feedbackScore   Int? // 1 = thumbs down, 5 = thumbs up
   createdAt       DateTime @default(now())
 
-  conversation    SupportConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation SupportConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt])
 }
-
 
 // ============================================
 // DOCTOR CONSULTATION
@@ -874,12 +875,12 @@ enum SlotStatus {
 }
 
 model Specialty {
-  id          String          @id @default(uuid())
-  name        String          @unique
-  slug        String          @unique
+  id          String           @id @default(uuid())
+  name        String           @unique
+  slug        String           @unique
   description String?
-  isActive    Boolean         @default(true)
-  createdAt   DateTime        @default(now())
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
   doctors     DoctorProfile[]
   promoScopes PromoCodeScope[]
 }
@@ -909,22 +910,22 @@ model DoctorProfile {
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
 
-  user         User                 @relation(fields: [userId], references: [id])
-  specialty    Specialty            @relation(fields: [specialtyId], references: [id])
-  availability DoctorAvailability[]
-  leaves       DoctorLeave[]
-  slots        Slot[]
-  consultations Consultation[]
-  changeRequests DoctorChangeRequest[]
-  movesFrom      ConsultationMove[] @relation("ConsultationMoveFrom")
-  movesTo        ConsultationMove[] @relation("ConsultationMoveTo")
-  promoScopes    PromoCodeScope[]
-  presences      DoctorPresence[]
+  user            User                  @relation(fields: [userId], references: [id])
+  specialty       Specialty             @relation(fields: [specialtyId], references: [id])
+  availability    DoctorAvailability[]
+  leaves          DoctorLeave[]
+  slots           Slot[]
+  consultations   Consultation[]
+  changeRequests  DoctorChangeRequest[]
+  movesFrom       ConsultationMove[]    @relation("ConsultationMoveFrom")
+  movesTo         ConsultationMove[]    @relation("ConsultationMoveTo")
+  promoScopes     PromoCodeScope[]
+  presences       DoctorPresence[]
   instantRequests InstantRequest[]
-  reviews        DoctorReview[]
-  contracts      DoctorContract[]
-  ledgerEntries  DoctorLedgerEntry[]
-  settlements    DoctorSettlement[]
+  reviews         DoctorReview[]
+  contracts       DoctorContract[]
+  ledgerEntries   DoctorLedgerEntry[]
+  settlements     DoctorSettlement[]
 
   @@unique([registrationNumber, registrationCouncil])
   @@index([status, specialtyId])
@@ -991,19 +992,18 @@ model DoctorLeave {
 }
 
 model Slot {
-  id       String        @id @default(uuid())
-  doctorId String
-  startsAt DateTime
-  endsAt   DateTime
-  status   SlotStatus    @default(AVAILABLE)
-  doctor   DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
-  consultations Consultation[]
+  id             String          @id @default(uuid())
+  doctorId       String
+  startsAt       DateTime
+  endsAt         DateTime
+  status         SlotStatus      @default(AVAILABLE)
+  doctor         DoctorProfile   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  consultations  Consultation[]
   instantRequest InstantRequest?
 
   @@unique([doctorId, startsAt])
   @@index([doctorId, status, startsAt])
 }
-
 
 // ============================================
 // DOCTOR CONSULTATION: PAYMENTS
@@ -1127,26 +1127,26 @@ model Consultation {
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
 
-  user         User                  @relation(fields: [userId], references: [id])
-  patient      Patient               @relation(fields: [patientId], references: [id])
-  doctor       DoctorProfile         @relation(fields: [doctorId], references: [id])
-  slot         Slot                  @relation(fields: [slotId], references: [id])
-  payments     ConsultationPayment[]
-  refunds      ConsultationRefund[]
-  note          ConsultationNote?
-  prescriptions Prescription[]
-  notifications ConsultationNotification[]
+  user                  User                       @relation(fields: [userId], references: [id])
+  patient               Patient                    @relation(fields: [patientId], references: [id])
+  doctor                DoctorProfile              @relation(fields: [doctorId], references: [id])
+  slot                  Slot                       @relation(fields: [slotId], references: [id])
+  payments              ConsultationPayment[]
+  refunds               ConsultationRefund[]
+  note                  ConsultationNote?
+  prescriptions         Prescription[]
+  notifications         ConsultationNotification[]
   medicineReminderPlans MedicineReminderPlan[]
-  attachedReports ConsultationReport[]
-  attachments     ConsultationAttachment[]
-  consents        ConsultationConsent[]
-  moves           ConsultationMove[]
-  messages        ConsultationMessage[]
-  recordShareConsents RecordShareConsent[]
-  instantRequest  InstantRequest?
-  review          DoctorReview?
-  promoCode       PromoCode?           @relation(fields: [promoCodeId], references: [id])
-  promoRedemption PromoRedemption?
+  attachedReports       ConsultationReport[]
+  attachments           ConsultationAttachment[]
+  consents              ConsultationConsent[]
+  moves                 ConsultationMove[]
+  messages              ConsultationMessage[]
+  recordShareConsents   RecordShareConsent[]
+  instantRequest        InstantRequest?
+  review                DoctorReview?
+  promoCode             PromoCode?                 @relation(fields: [promoCodeId], references: [id])
+  promoRedemption       PromoRedemption?
 
   @@unique([userId, idempotencyKey])
   @@index([slotId])
@@ -1195,16 +1195,16 @@ enum ConsultationChatRole {
 // In-call text chat (P9). Names are not stored: they are read from the consultation, so account
 // deletion de-identifies the chat with the rest of the record. Ordered by seq, a database sequence.
 model ConsultationMessage {
-  id             String                 @id @default(uuid())
-  seq            Int                    @unique @default(autoincrement())
+  id             String               @id @default(uuid())
+  seq            Int                  @unique @default(autoincrement())
   consultationId String
   senderRole     ConsultationChatRole
   // The call identity that sent it: doctor:<doctorId>, patient:<patientId> or caretaker:<userId>.
   senderIdentity String
-  body           String                 @db.VarChar(1000)
+  body           String               @db.VarChar(1000)
   // The sender's own id for this message, so a resend after a dropped reply is stored once.
   clientId       String
-  createdAt      DateTime               @default(now())
+  createdAt      DateTime             @default(now())
 
   consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Restrict)
 
@@ -1253,7 +1253,6 @@ model ConsultationRefund {
   @@unique([paymentId, reason])
   @@index([status, updatedAt])
 }
-
 
 // ============================================
 // DOCTOR CONSULTATION: NOTES AND PRESCRIPTIONS
@@ -1325,13 +1324,32 @@ model ConsultationNotification {
 // P12 S2: a person's reminder settings (P14 adds the promotional opt-in here). No row = the defaults.
 // Medicine times are IST wall-clock "HH:MM"; each stays inside its own band (checked by the server).
 model NotificationPreference {
-  userId              String   @id
-  medicineRemindersOn Boolean  @default(true) // off = no medicine or refill reminders at all
-  medicineMorning     String   @default("08:00")
-  medicineAfternoon   String   @default("14:00")
-  medicineNight       String   @default("21:00")
-  updatedAt           DateTime @updatedAt
-  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId              String    @id
+  medicineRemindersOn Boolean   @default(true) // off = no medicine or refill reminders at all
+  medicineMorning     String    @default("08:00")
+  medicineAfternoon   String    @default("14:00")
+  medicineNight       String    @default("21:00")
+  // P14: offers are opt-in (off by default); service updates are on unless switched off.
+  promotionalOptIn    Boolean   @default(false)
+  optInAt             DateTime?
+  optInSource         String? // where the person said yes, e.g. "profile@1.6.0"
+  updatesOn           Boolean   @default(true)
+  updatedAt           DateTime  @updatedAt
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// P14: append-only history of offer/update switches, kept as proof of consent.
+model NotificationConsentEvent {
+  id         String   @id @default(uuid())
+  userId     String
+  topic      String // OFFERS | UPDATES
+  value      Boolean
+  source     String // the screen or prompt, e.g. "profile" | "after-first-order"
+  appVersion String?
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 // P12 S2: one person opted in to medicine reminders for one consultation's prescription. The
@@ -1354,13 +1372,16 @@ model MedicineReminderPlan {
 
 // One row per phone. The token is unique, so a phone that signs in to another account moves to it.
 model PushToken {
-  id        String   @id @default(uuid())
-  userId    String
-  token     String   @unique // Expo push token, e.g. ExponentPushToken[xxxx]
-  platform  String // ios | android
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt // last time the app confirmed this token
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id             String   @id @default(uuid())
+  userId         String
+  token          String   @unique // Expo push token, e.g. ExponentPushToken[xxxx]
+  platform       String // ios | android
+  appVersion     String? // P14: the app version that registered it, e.g. "1.6.0"
+  appVersionCode Int? // major*1_000_000 + minor*1_000 + patch, for version filters in SQL
+  lastSeenAt     DateTime @default(now()) // P14: last time the app opened and confirmed this token
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt // last time the app confirmed this token
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, updatedAt])
 }
@@ -1394,7 +1415,6 @@ model ConsultationAttachment {
   @@index([consultationId])
   @@index([userId, consultationId])
 }
-
 
 // A photo or PDF the patient keeps in their DocNow health record (Profile → Medical records), per
 // person (self or a family member). Not tied to a booking. The doctor of a booking the patient
@@ -1507,7 +1527,6 @@ model ConsultationConsent {
 
   @@unique([consultationId, identity])
 }
-
 
 // ============================================
 // DOCTOR CONSULTATION: INSTANT ("Consult a Doc now", P10)
@@ -1656,22 +1675,22 @@ enum PayrollBasis {
 // until the next version's. A later edit applies from the next month; editing again before then
 // replaces that pending version.
 model DoctorContract {
-  id                  String          @id @default(uuid())
-  doctorId            String
-  model               DoctorPayModel
-  effectiveFrom       DateTime
+  id                   String         @id @default(uuid())
+  doctorId             String
+  model                DoctorPayModel
+  effectiveFrom        DateTime
   // When a monthly salary or subscription first runs: the first month is prorated by IST days from here.
-  startsAt            DateTime
-  commissionBps       Int?
-  payrollBasis        PayrollBasis?
-  monthlySalaryPaise  Int?
-  hourlyRatePaise     Int?
+  startsAt             DateTime
+  commissionBps        Int?
+  payrollBasis         PayrollBasis?
+  monthlySalaryPaise   Int?
+  hourlyRatePaise      Int?
   subscriptionFeePaise Int?
-  includedConsults    Int?
-  extraConsultPaise   Int?
-  createdById         String?
-  createdAt           DateTime        @default(now())
-  updatedAt           DateTime        @updatedAt
+  includedConsults     Int?
+  extraConsultPaise    Int?
+  createdById          String?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
 
   doctor DoctorProfile @relation(fields: [doctorId], references: [id])
 
@@ -1758,4 +1777,145 @@ model DoctorSettlement {
 
   @@unique([doctorId, periodStart])
   @@index([periodStart, status])
+}
+
+// ─── P14: super-admin push campaigns ───────────────────────────────────────────────────────────
+
+// One row per user with ONLY the account, order and app facts a campaign may filter on. Campaign
+// audience queries read this table (plus PushToken and NotificationPreference) and nothing else,
+// so they can never reach reports, prescriptions, notes, vitals or what someone tested for.
+// Rebuilt by campaigns.facts.ts; no foreign key, the refresh removes rows of deleted users.
+model UserMarketingFacts {
+  userId         String    @id
+  mobile         String
+  role           Role
+  active         Boolean // not blocked (deleted accounts have no row)
+  signedUpAt     DateTime
+  paidLabOrders  Int       @default(0)
+  paidConsults   Int       @default(0)
+  lastPaidAt     DateTime? // latest paid lab order or consult
+  lastPackageAt  DateTime? // latest paid lab order that included a health package (type only)
+  cartItems      Int       @default(0)
+  cartActiveAt   DateTime?
+  walletPaise    Int       @default(0)
+  promoCodeIds   String[]  @default([])
+  hasReferred    Boolean   @default(false)
+  familyCount    Int       @default(0)
+  hasFamily60    Boolean   @default(false)
+  ageBand        String? // 18-29 | 30-44 | 45-59 | 60+
+  gender         String? // MALE | FEMALE | OTHER
+  pincode        String?
+  city           String? // from PincodeCity, never the typed city text
+  campIds        String[]  @default([])
+  fromManager    Boolean   @default(false) // has an offline/manager order
+  referredSignup Boolean   @default(false)
+  refreshedAt    DateTime
+
+  @@index([city])
+  @@index([pincode])
+}
+
+// Pincode → city, looked up once per pincode with Google Geocoding.
+model PincodeCity {
+  pincode   String   @id
+  city      String?
+  district  String?
+  state     String?
+  found     Boolean
+  fetchedAt DateTime @default(now())
+}
+
+// A named filter set; recounted each time it is used.
+model SavedAudience {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  filters     Json
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+enum PushCampaignKind {
+  PROMOTIONAL
+  SERVICE
+}
+
+enum PushCampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  CANCELLED
+  FAILED
+}
+
+model PushCampaign {
+  id             String                 @id @default(uuid())
+  name           String
+  kind           PushCampaignKind
+  title          String
+  body           String
+  link           String // a key from the server's link allow-list, never free text
+  audience       Json
+  textVersion    Int                    @default(1) // bumped on every text or link change
+  testedVersion  Int                    @default(0) // the text version last sent to the admin's own phone
+  scheduledFor   DateTime?
+  expiresAt      DateTime
+  status         PushCampaignStatus     @default(DRAFT)
+  createdById    String
+  sentById       String?
+  cancelledById  String?
+  copiedFromId   String?
+  recipientCount Int? // size of the snapshot taken when sending started
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  cancelledAt    DateTime?
+  failure        String?
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  deliveries     PushCampaignDelivery[]
+
+  @@index([status, scheduledFor])
+  @@index([createdAt])
+}
+
+enum PushDeliveryStatus {
+  QUEUED
+  SENT
+  SKIPPED
+  FAILED
+}
+
+// Campaign outbox: one row per recipient, written when sending starts (the audience snapshot).
+model PushCampaignDelivery {
+  id            String             @id @default(uuid())
+  campaignId    String
+  userId        String
+  status        PushDeliveryStatus @default(QUEUED)
+  skipReason    String? // OPTED_OUT | NO_APP | CAPPED | INACTIVE | CANCELLED | EXPIRED | INTERRUPTED
+  claimedAt     DateTime? // set when a sender run takes the row; a claimed row is never sent again
+  ticketIds     String[]           @default([])
+  sentAt        DateTime?
+  receiptStatus String? // ok once any phone's receipt is ok, else the error
+  openedAt      DateTime?
+  createdAt     DateTime           @default(now())
+  campaign      PushCampaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, userId])
+  @@index([campaignId, status])
+  @@index([userId, sentAt])
+}
+
+// Every Expo ticket from every push, so the receipts job can find uninstalled apps and failures.
+model PushTicket {
+  id         String    @id // Expo ticket id
+  token      String
+  deliveryId String? // campaign delivery, when the push was a campaign
+  status     String? // receipt: ok | error
+  error      String?
+  createdAt  DateTime  @default(now())
+  checkedAt  DateTime?
+
+  @@index([checkedAt, createdAt])
+  @@index([deliveryId])
 }

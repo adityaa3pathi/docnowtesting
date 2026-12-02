@@ -63,6 +63,7 @@ export async function deleteAccount(userId: string, deps: Deps = {}) {
         ];
 
         await tx.pushToken.deleteMany({ where: { userId } });
+        await tx.userMarketingFacts.deleteMany({ where: { userId } });
         await tx.session.deleteMany({ where: { userId } });
         await tx.oTP.deleteMany({ where: { identifier: user.mobile } });
         await tx.cart.deleteMany({ where: { userId } });

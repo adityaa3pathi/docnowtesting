@@ -42,6 +42,7 @@ import { HomeCollectionStrategy } from './services/homeCollectionStrategy';
 import { CampRegistrationStrategy } from './modules/camps';
 
 import { csrfProtection } from './middleware/csrfProtection';
+import { notificationRoutes, pushCampaignAdminRoutes } from './modules/campaigns/campaigns.routes';
 import { legacyCookieCleanup } from './middleware/legacyCookieCleanup';
 import { requestContextMiddleware } from './middleware/requestContext';
 import { logger } from './utils/logger';
@@ -159,6 +160,8 @@ app.use('/api/consult', consultGuestRoutes);
 app.use('/api/consult', consultCallEventRoutes);
 app.use('/api/doctor', doctorRoutes);
 app.use('/api/admin/consult', consultAdminRoutes);
+app.use('/api/admin/push-campaigns', pushCampaignAdminRoutes);
+app.use('/api/notifications', notificationRoutes);
 app.use('/api/manager/consult', consultManagerRoutes);
 app.use('/api/hero-slides', heroSlidesRoutes);
 
@@ -227,6 +230,7 @@ import { startReconciler } from './workers/reconciler';
 import { startSlotGenerator } from './workers/slotGenerator';
 import { startConsultReconciler } from './workers/consultReconciler';
 import { startConsultTimers } from './workers/consultTimers';
+import { startPushCampaigns } from './workers/pushCampaigns';
 import { startInstantMatcher } from './modules/consultations';
 import { startReportPushRetry } from './workers/reportPushRetry';
 
@@ -236,6 +240,7 @@ app.listen(PORT, () => {
     startSlotGenerator();
     startConsultReconciler();
     startConsultTimers();
+    startPushCampaigns();
     startInstantMatcher();
     startReportPushRetry();
 });
