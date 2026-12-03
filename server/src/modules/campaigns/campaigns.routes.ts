@@ -57,7 +57,14 @@ const textOf = (c: { name: string; kind: string; title: string; body: string; li
 // ── Reference data for the composer ──
 pushCampaignAdminRoutes.get('/options', ...admin, async (_req: AuthRequest, res: Response) => {
     try {
-        res.json({ links: FIXED_LINKS, settings: await campaignSettings(), cities: await campaignCities() });
+        const [settings, cities, promos, camps] = await Promise.all([
+            campaignSettings(),
+            campaignCities(),
+            // For the "has not used promo code X" and "came from camp X" pickers.
+            prisma.promoCode.findMany({ select: { id: true, code: true, isActive: true }, orderBy: { createdAt: 'desc' }, take: 200 }),
+            prisma.camp.findMany({ select: { id: true, name: true, city: true, startDate: true }, orderBy: { startDate: 'desc' }, take: 200 }),
+        ]);
+        res.json({ links: FIXED_LINKS, settings, cities, promos, camps });
     } catch (e) { fail(res, e); }
 });
 
