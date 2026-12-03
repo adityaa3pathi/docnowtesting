@@ -48,6 +48,8 @@ import { requestContextMiddleware } from './middleware/requestContext';
 import { logger } from './utils/logger';
 import { mountSupportProxy, supportTarget } from './supportProxy';
 import { trustProxySetting } from './utils/trustProxy';
+import { requireFeature } from './middleware/requireFeature';
+import { featureAdminRoutes, featureRoutes } from './routes/features';
 
 const app = express();
 // Without this every visitor is the Nginx address: one shared rate limit, useless consent IPs.
@@ -154,15 +156,24 @@ app.use('/api/promos', promoRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/camps', campPublicRoutes);
-app.use('/api/consult', consultPublicRoutes);
-app.use('/api/consult', consultPatientRoutes);
+app.use('/api/features', featureRoutes);
+app.use('/api/admin/features', featureAdminRoutes);
+
+// ── Dark-launched features (services/featureFlags.ts) ──
+// Off: 404 for everyone but super admins and the flag's testers; on: everyone.
+// Not gated, because each needs an unguessable token that only a gated flow issues: the family
+// member's zero-login call link and public prescription link (guest routes) and in-call event
+// reports (call-events). A tester's family member must be able to join the call.
 app.use('/api/consult', consultGuestRoutes);
 app.use('/api/consult', consultCallEventRoutes);
-app.use('/api/doctor', doctorRoutes);
-app.use('/api/admin/consult', consultAdminRoutes);
-app.use('/api/admin/push-campaigns', pushCampaignAdminRoutes);
-app.use('/api/notifications', notificationRoutes);
-app.use('/api/manager/consult', consultManagerRoutes);
+app.use('/api/consult', requireFeature('consult'), consultPublicRoutes, consultPatientRoutes);
+app.use('/api/doctor', requireFeature('consult'), doctorRoutes);
+// Super admins pass any flag, so while off these are super-admin (and tester-manager) only.
+app.use('/api/admin/consult', requireFeature('consult'), consultAdminRoutes);
+app.use('/api/manager/consult', requireFeature('consult'), consultManagerRoutes);
+app.use('/api/admin/push-campaigns', requireFeature('push_campaigns'), pushCampaignAdminRoutes);
+// Offer switches (push_campaigns) and reminder settings (consult) share this router.
+app.use('/api/notifications', requireFeature('consult', 'push_campaigns'), notificationRoutes);
 app.use('/api/hero-slides', heroSlidesRoutes);
 
 

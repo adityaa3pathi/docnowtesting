@@ -16,6 +16,7 @@ import { logger } from '../../utils/logger';
 import { ExpoMessage, ExpoSend, ExpoTicket, pushDisabled, sendViaExpo } from '../../services/expoPush';
 import { Audience, audienceSchema, recipientsSql, ts, versionCode } from './campaigns.audience';
 import { CampaignSettings, campaignSettings, inQuietHours, istDayStart, linkUrl, minAppCode } from './campaigns.config';
+import { audienceEmpty, FeatureAudience, featureAudience } from '../../services/featureFlags';
 
 export const BATCH_SIZE = 500;
 export const EXPO_CHUNK = 100;
@@ -29,7 +30,8 @@ const RUN_BUDGET_MS = 40_000;
  */
 const SEND_DEADLINE_MS = 44_000;
 
-type Deps = { db?: PrismaClient; now?: () => Date; send?: ExpoSend; settings?: CampaignSettings };
+/** `audience`: who the push_campaigns flag lets us reach (read from the flag when left out). */
+type Deps = { db?: PrismaClient; now?: () => Date; send?: ExpoSend; settings?: CampaignSettings; audience?: FeatureAudience };
 type Clock = () => Date;
 
 export class RateLimited extends Error {}
@@ -133,7 +135,7 @@ async function capCounts(db: PrismaClient, userIds: string[], now: Date) {
 }
 
 /** Sends one claimed batch. Throws RateLimited after releasing unsent rows. */
-async function sendBatch(db: PrismaClient, c: PushCampaign, batch: Claimed[], settings: CampaignSettings, now: Date, send: ExpoSend, deadline: number) {
+async function sendBatch(db: PrismaClient, c: PushCampaign, batch: Claimed[], settings: CampaignSettings, now: Date, send: ExpoSend, deadline: number, onlyUsers: Set<string> | null) {
     const audience = audienceSchema.parse(c.audience) as Audience;
     const ids = batch.map((b) => b.userId);
     const [users, prefs, tokens, caps, paid] = await Promise.all([
@@ -165,6 +167,8 @@ async function sendBatch(db: PrismaClient, c: PushCampaign, batch: Claimed[], se
         const cap = caps.get(b.userId);
         // Checked again at send time, not only at the snapshot: an opt-out a minute ago counts.
         if (!u || u.deletedAt || u.status !== 'ACTIVE' || u.role === 'MANAGER' || u.role === 'SUPER_ADMIN') skip(b.id, 'INACTIVE');
+        // Flag off (dark launch): only the flag's testers ever get a campaign.
+        else if (onlyUsers && !onlyUsers.has(b.userId)) skip(b.id, 'NOT_TESTER');
         else if (c.kind === 'PROMOTIONAL' ? !pref?.promotionalOptIn : pref?.updatesOn === false) skip(b.id, 'OPTED_OUT');
         else if (!tokensByUser.get(b.userId)?.length) skip(b.id, 'NO_APP');
         else if (cap && (cap.today >= settings.dailyCap || cap.week >= settings.weeklyCap)) skip(b.id, 'CAPPED');
@@ -254,6 +258,11 @@ export async function runCampaignSender(deps: Deps = {}) {
     const db = deps.db ?? prisma;
     const clock: Clock = deps.now ?? (() => new Date());
     const send = deps.send ?? sendViaExpo;
+    // Flag off with no testers: nothing moves. Scheduled campaigns wait; nothing is skipped or sent.
+    // Super admins don't count: the sender never sends campaigns to staff accounts anyway.
+    const audience = deps.audience ?? (await featureAudience('push_campaigns', db, { superAdmins: false }));
+    if (audienceEmpty(audience)) return result;
+    const onlyUsers = audience.all ? null : new Set(audience.userIds);
     const settings = deps.settings ?? (await campaignSettings(db));
     const began = Date.now();
 
@@ -274,7 +283,7 @@ export async function runCampaignSender(deps: Deps = {}) {
             const batch = await claimBatch(db, c.id, clock());
             if (!batch.length) break;
             try {
-                await sendBatch(db, c, batch, settings, clock(), send, began + SEND_DEADLINE_MS);
+                await sendBatch(db, c, batch, settings, clock(), send, began + SEND_DEADLINE_MS, onlyUsers);
             } catch (e) {
                 if (e instanceof RateLimited) { result.rateLimited = true; return result; }
                 if (e instanceof OutOfTime) return result;

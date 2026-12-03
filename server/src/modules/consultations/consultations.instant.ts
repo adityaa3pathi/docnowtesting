@@ -13,6 +13,7 @@ import { Prisma, PrismaClient, type InstantRequest } from '@prisma/client';
 import { prisma } from '../../db';
 import { deliverPush, pushDisabled, sendViaExpo, type ExpoSend, type PushChannelId } from '../../services/expoPush';
 import { logger } from '../../utils/logger';
+import { consultMayMessage, featureAudience, type FeatureAudience } from '../../services/featureFlags';
 import { toPaise } from './consultations.money';
 import { getActivePolicy } from './consultations.policy.service';
 import type { Rules } from './consultations.policy';
@@ -54,7 +55,8 @@ export const ALREADY_PAID = 'You have already paid. Cancel from the booking page
 const LIVE: InstantRequest['status'][] = ['SEARCHING', 'RINGING', 'ACCEPTED'];
 
 type Db = PrismaClient;
-export type InstantDeps = { db?: Db; now?: Date; send?: ExpoSend };
+/** `audience`: who the consult flag lets the matcher ring (read from the flag when left out). */
+export type InstantDeps = { db?: Db; now?: Date; send?: ExpoSend; audience?: FeatureAudience };
 
 /**
  * The rules an instant booking is held to, saved as its policy snapshot: a full refund on any cancel
@@ -331,6 +333,8 @@ export async function instantAvailability(deps: InstantDeps = {}) {
 async function pushTo(db: Db, userId: string, title: string, body: string, url: string, channelId: PushChannelId, send?: ExpoSend) {
     if (pushDisabled()) return;
     try {
+        // Consult flag off: only testers and super admins get a push.
+        if (!(await consultMayMessage(userId, db))) return;
         const tokens = (await db.pushToken.findMany({ where: { userId }, select: { token: true } })).map((t) => t.token);
         if (!tokens.length) return;
         await deliverPush(db, tokens, {
@@ -416,7 +420,10 @@ async function runAdvance(deps: InstantDeps) {
     // 4. Ring free doctors for waiting requests, oldest first.
     const waiting = await db.instantRequest.findMany({ where: { status: 'SEARCHING', searchEndsAt: { gt: now } }, orderBy: { createdAt: 'asc' }, take: 50 });
     if (waiting.length) {
-        const { free } = await onlineDoctors(db, now);
+        const { free: online } = await onlineDoctors(db, now);
+        // Consult flag off: a tester's request rings only doctors who are testers too.
+        const audience = deps.audience ?? (await featureAudience('consult', db));
+        const free = audience.all ? online : online.filter((d) => audience.userIds.includes(d.userId));
         for (const r of waiting) {
             for (const d of free.filter((x) => !r.triedDoctorIds.includes(x.id))) {
                 if (await ring(db, r.id, d.id, now)) {
@@ -552,7 +559,7 @@ export async function startInstant(input: { userId: string; patientId: string; r
         const again = await db.instantRequest.findFirstOrThrow({ where: { userId: input.userId, status: { in: LIVE } } });
         return instantView(input.userId, again.id, { db, now });
     }
-    await advanceInstant({ db, now, send: deps.send });
+    await advanceInstant({ db, now, send: deps.send, audience: deps.audience });
     return instantView(input.userId, id, { db, now });
 }
 

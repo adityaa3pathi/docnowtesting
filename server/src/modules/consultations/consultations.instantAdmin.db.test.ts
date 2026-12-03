@@ -4,7 +4,7 @@
  * outcomes, and online hours per IST day (the query P13 payroll will reuse).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { consistencyViolations, describeDb, makeConsultation, makeDoctor, makePatient, makeSlot, makeUser, resetConsultData, testDb } from './test/db';
+import { consistencyViolations, describeDb, makeConsultation, makeDoctor, makePatient, makeSlot, makeUser, resetConsultData, setFeatureFlag, testDb } from './test/db';
 import { serve, tokenFor, useTestJwtSecret } from './test/http';
 
 useTestJwtSecret();
@@ -23,11 +23,14 @@ describeDb('instant consults: admin Online now (real Postgres)', () => {
         instant = await import('./consultations.instant');
         adminView = await import('./consultations.instantAdmin');
         hours = await import('./consultations.presenceHours');
+        // The matcher rings everyone only while consult is on (off: testers only, see featureFlags.db.test.ts).
+        await setFeatureFlag('consult', true);
         const doctors = await import('./doctors.routes');
         adminApp = await serve('/admin/consult', doctors.consultAdminRoutes);
         gp = await testDb.specialty.upsert({ where: { name: 'General Physician' }, update: { slug: 'general-physician', isActive: true }, create: { name: 'General Physician', slug: 'general-physician' } });
     });
     afterAll(async () => {
+        await setFeatureFlag('consult', false);
         await adminApp?.close();
         await testDb?.$disconnect();
     });

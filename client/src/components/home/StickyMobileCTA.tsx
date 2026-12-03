@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Phone, MessageCircle, ShoppingCart, Stethoscope } from 'lucide-react';
 import { useCart } from '@/contexts/CartContext';
+import { useFeature } from '@/contexts/FeaturesContext';
 import { usePathname } from 'next/navigation';
 import { SUPPORT_PHONE_LINK } from '@/lib/supportConfig';
 import { StickyBottomBar } from '@/components/layout/StickyBottomBar';
@@ -13,6 +14,7 @@ const WHATSAPP_MESSAGE = encodeURIComponent('Hi DocNow, I need help with a docto
 export function StickyMobileCTA() {
     const { cartCount } = useCart();
     const pathname = usePathname();
+    const consultOn = useFeature('consult');
 
     // Hide on cart, checkout, manager, and super-admin pages
     const hiddenPaths = ['/cart', '/checkout', '/manager', '/super-admin', '/profile'];
@@ -51,8 +53,8 @@ export function StickyMobileCTA() {
                     <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">WhatsApp</span>
                 </a>
 
-                {/* Doctor: the telehealth pillar, one tap from anywhere */}
-                <Link
+                {/* Doctor: the telehealth pillar, one tap from anywhere (consult flag) */}
+                {consultOn && <Link
                     href="/consult"
                     className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-gray-700 active:bg-gray-100 transition-colors"
                     aria-label="Consult a doctor"
@@ -61,7 +63,7 @@ export function StickyMobileCTA() {
                         <Stethoscope className="w-4.5 h-4.5 text-white" />
                     </div>
                     <span className="text-[10px] font-bold uppercase tracking-wide text-primary">Doctor</span>
-                </Link>
+                </Link>}
 
                 {/* Cart */}
                 <Link

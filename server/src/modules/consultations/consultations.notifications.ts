@@ -6,6 +6,7 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../../db';
 import { logger } from '../../utils/logger';
+import type { MessageScope } from '../../services/featureFlags';
 import { sendTemplateViaWhatsApp, type WappieTemplateComponent } from '../../services/wappieWhatsApp';
 import { JOIN_EARLY_MS, JOIN_LATE_MS } from './consultations.room';
 import { dosageSummary, type FamilyLanguage } from './consultations.familyMessages';
@@ -22,7 +23,8 @@ type Send = (mobile: string, template: string, language: string, components: Wap
 /** Messages to a family member's own phone (Patient.phone), in their preferred language. */
 export type FamilyNoticeKind = 'FAMILY_BOOKED' | 'FAMILY_JOIN_NOW' | 'FAMILY_PRESCRIPTION';
 type Templates = Partial<Record<NoticeKind | FamilyNoticeKind, string>>;
-type Deps = { db?: PrismaClient; send?: Send; now?: Date; templates?: Templates };
+/** `scope`: consult flag off, only testers are messaged (featureFlags.consultMessageScope). */
+type Deps = { db?: PrismaClient; send?: Send; now?: Date; templates?: Templates; scope?: MessageScope };
 
 export const MAX_ATTEMPTS = 3;
 const REMINDER_LEAD_MS = 60 * 60_000;
@@ -219,6 +221,7 @@ export async function sendDueNotices(deps: Deps = {}) {
                 // The review ask stays due (and retryable) for the whole window after the end.
                 { status: 'COMPLETED', endedAt: { gte: new Date(now.getTime() - REVIEW_WINDOW_MS) }, review: { is: null } },
             ],
+            ...(deps.scope ? { AND: [deps.scope.where] } : {}),
         },
         select,
         orderBy: { startsAt: 'asc' },
@@ -240,6 +243,7 @@ export async function sendDueNotices(deps: Deps = {}) {
         for (const { kind, to, mobile, language, body, path } of deliveries) {
             const template = templates[kind as NoticeKind | FamilyNoticeKind];
             if (!template) continue;
+            if (deps.scope && !deps.scope.mobiles.has(mobile)) continue;
             const key = noticeKey(kind, c.prescriptions[0]?.version);
             if (!(await claim(db, c.id, key, to))) continue;
             try {

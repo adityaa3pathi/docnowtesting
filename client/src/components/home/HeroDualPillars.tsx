@@ -11,30 +11,33 @@ import { ConsultFromFee, DoctorCountStat } from './LiveDoctorStats';
 
 export const HERO_HEADLINE = 'Complete Healthcare, Delivered Home';
 export const HERO_SUBHEADLINE = 'Consult certified, verified doctors on video, or get NABL-accredited lab tests collected at your doorstep.';
+/** While consultations are hidden (consult flag off for the public). */
+export const HERO_SUBHEADLINE_LAB = 'Get NABL-accredited lab tests and health packages, with samples collected at your doorstep.';
 
 const QUICK_SEARCHES = [
-    { label: 'Fever', href: specialtyHref(HOME_SPECIALTIES[0].key) },
-    { label: 'Full Body Checkup', href: '/search?q=Full%20Body' },
-    { label: 'Skin & Hair', href: specialtyHref(HOME_SPECIALTIES[1].key) },
-    { label: 'Diabetes', href: '/search?q=Diabetes' },
-    { label: 'Thyroid', href: '/search?q=Thyroid' },
+    { label: 'Fever', href: specialtyHref(HOME_SPECIALTIES[0].key), consult: true },
+    { label: 'Full Body Checkup', href: '/search?q=Full%20Body', consult: false },
+    { label: 'Skin & Hair', href: specialtyHref(HOME_SPECIALTIES[1].key), consult: true },
+    { label: 'Diabetes', href: '/search?q=Diabetes', consult: false },
+    { label: 'Thyroid', href: '/search?q=Thyroid', consult: false },
 ];
 
-export function HeroDualPillars() {
+/** `consult`: the consult feature flag as the public sees it; off shows the lab half only. */
+export function HeroDualPillars({ consult }: { consult: boolean }) {
     return (
         <div className="relative z-10 mx-auto max-w-[1380px] px-4 pb-10 pt-8 sm:px-6 lg:px-16 lg:pb-20 lg:pt-14">
             <div className="lg:w-[55%] lg:pr-8">
                 <h1 className="font-inter text-[2rem] font-black leading-[1.1] text-white sm:text-5xl lg:text-[54px]">
                     Complete Healthcare,{' '}
                     <span className="bg-gradient-to-r from-white to-purple-200 bg-clip-text text-transparent">Delivered Home</span>
-                    <span className="mt-3 block text-lg font-bold text-white/85 sm:text-2xl">Consult Top Doctors &amp; Book Lab Tests</span>
+                    <span className="mt-3 block text-lg font-bold text-white/85 sm:text-2xl">{consult ? <>Consult Top Doctors &amp; Book Lab Tests</> : 'Book Lab Tests at Home'}</span>
                 </h1>
-                <p className="mt-4 max-w-xl font-inter text-base leading-relaxed text-white/80 md:text-lg">{HERO_SUBHEADLINE}</p>
+                <p className="mt-4 max-w-xl font-inter text-base leading-relaxed text-white/80 md:text-lg">{consult ? HERO_SUBHEADLINE : HERO_SUBHEADLINE_LAB}</p>
 
                 <div className="mt-7 max-w-xl">
-                    <HeroSearch />
+                    <HeroSearch withDoctors={consult} />
                     <div className="mt-3 flex flex-wrap gap-2" aria-label="Popular searches">
-                        {QUICK_SEARCHES.map((q) => (
+                        {QUICK_SEARCHES.filter((q) => consult || !q.consult).map((q) => (
                             <Link key={q.label} href={q.href} className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-sm transition-colors hover:bg-white/20">
                                 {q.label}
                             </Link>
@@ -42,9 +45,9 @@ export function HeroDualPillars() {
                     </div>
                 </div>
 
-                <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className={`mt-8 grid grid-cols-1 gap-4 ${consult ? 'sm:grid-cols-2' : ''}`}>
                     {/* Pillar 1: video doctor consultation */}
-                    <section data-testid="hero-card-consult" aria-labelledby="hero-consult-title" className="relative flex flex-col overflow-hidden rounded-3xl bg-gradient-to-br from-[#4b2192] to-[#36166b] p-5 text-white shadow-2xl ring-1 ring-white/15">
+                    {consult && <section data-testid="hero-card-consult" aria-labelledby="hero-consult-title" className="relative flex flex-col overflow-hidden rounded-3xl bg-gradient-to-br from-[#4b2192] to-[#36166b] p-5 text-white shadow-2xl ring-1 ring-white/15">
                         <span className="inline-flex w-fit items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-bold">
                             <span className="relative flex h-2.5 w-2.5" aria-hidden>
                                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
@@ -65,7 +68,7 @@ export function HeroDualPillars() {
                             <span>Consult a Doctor<ConsultFromFee /></span>
                             <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
                         </Link>
-                    </section>
+                    </section>}
 
                     {/* Pillar 2: lab tests at home */}
                     <section data-testid="hero-card-tests" aria-labelledby="hero-tests-title" className="relative flex flex-col overflow-hidden rounded-3xl bg-gradient-to-br from-teal-600 to-emerald-700 p-5 text-white shadow-2xl ring-1 ring-white/15">
@@ -99,11 +102,13 @@ const STATS = [
 ] as const;
 
 /** Four balanced KPIs. The doctor count is live, so the page never claims more doctors than it lists. */
-export function HeroStatsCard() {
+export function HeroStatsCard({ consult }: { consult: boolean }) {
+    // Consult off: no doctor count (and no request for the doctor list).
+    const stats = consult ? STATS : STATS.filter((s) => s.label !== 'Verified Doctors');
     return (
         <div className="rounded-2xl bg-white px-4 py-6 shadow-[0_9px_30px_rgba(0,0,0,0.18)] md:px-10">
-            <div className="grid grid-cols-2 gap-6 md:grid-cols-4 md:gap-4">
-                {STATS.map((s) => (
+            <div className={`grid gap-6 md:gap-4 ${consult ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-3'}`}>
+                {stats.map((s) => (
                     <div key={s.label} className="flex flex-col items-center gap-2 text-center">
                         <span className={`flex h-11 w-11 items-center justify-center rounded-full ${s.tint}`}><s.icon className="h-6 w-6" aria-hidden /></span>
                         <span className="font-inter text-2xl font-black text-gray-900 md:text-3xl">{s.value ?? <DoctorCountStat />}</span>

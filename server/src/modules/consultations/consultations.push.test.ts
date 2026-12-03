@@ -189,3 +189,29 @@ describe('prescription corrections', () => {
         expect(pushMessage('PRESCRIPTION_ISSUED', 'patient', first).title).toBe('Your prescription is ready');
     });
 });
+
+describe('consult flag off (testers only)', () => {
+    // The patient is waiting, so a PARTNER_WAITING push is due to the doctor.
+    const waiting = () => row({ status: 'WAITING', patientJoinedAt: min(-2) });
+    const tokens = [{ userId: 'doctor-user', token: 'ExponentPushToken[d]' }];
+    const scopeOf = (ids: string[]) => ({ where: { userId: { in: ids } }, userIds: new Set(ids), mobiles: new Set<string>() });
+
+    it('never pushes a recipient who is not a tester, and limits the query to tester consultations', async () => {
+        const db = fakeDb([waiting()], tokens);
+        const send = okSend();
+        const scope = scopeOf(['patient-user']);
+        await sendDuePushes({ db: db as never, now: min(-1), send, scope });
+        expect(db.consultation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ AND: [scope.where] }) }));
+        expect(send).not.toHaveBeenCalled();
+        expect(db.consultationNotification.create).not.toHaveBeenCalled();
+    });
+
+    it('pushes the same recipient once they are a tester', async () => {
+        const db = fakeDb([waiting()], tokens);
+        const send = okSend();
+        await sendDuePushes({ db: db as never, now: min(-1), send, scope: scopeOf(['patient-user', 'doctor-user']) });
+        const sentTo = send.mock.calls.flatMap(([msgs]) => msgs.map((x) => x.to));
+        expect(sentTo.length).toBeGreaterThan(0);
+        expect(new Set(sentTo)).toEqual(new Set(['ExponentPushToken[d]']));
+    });
+});

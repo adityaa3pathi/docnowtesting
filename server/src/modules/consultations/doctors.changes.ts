@@ -20,6 +20,7 @@ import { applyAvailability } from './doctors.service';
 import { availabilitySchema, doctorTitle, SLOT_MINUTES } from './doctors.types';
 import { assertNoOverlap, sortWindows, Window, withinHours } from './slots';
 import { z } from 'zod';
+import { consultMayMessage } from '../../services/featureFlags';
 
 export type AvailabilityChange = { windows: Window[]; slotMinutes: number };
 export type ProfileChange = { bio?: string | null; languages?: string[]; experienceYears?: number };
@@ -270,14 +271,16 @@ const KIND_TEXT: Record<DoctorChangeKind, string> = { AVAILABILITY: 'weekly hour
  * CONSULT_WA_TEMPLATE_DOCTOR_CHANGE: body {{1}} doctor, {{2}} what changed, {{3}} the decision.
  * The doctor panel shows the result either way.
  */
-async function notifyDoctor(request: DoctorChangeRequest) {
+export async function notifyDoctor(request: DoctorChangeRequest) {
     const template = process.env.CONSULT_WA_TEMPLATE_DOCTOR_CHANGE;
     if (!template || (request.status !== 'APPROVED' && request.status !== 'REJECTED')) return;
     const doctor = await prisma.doctorProfile.findUnique({
         where: { id: request.doctorId },
-        select: { displayName: true, user: { select: { mobile: true } } },
+        select: { displayName: true, userId: true, user: { select: { mobile: true } } },
     });
     if (!doctor?.user.mobile) return;
+    // Consult flag off: only a doctor who is a tester hears about it (the panel still shows the result).
+    if (!(await consultMayMessage(doctor.userId))) return;
     const decision = request.status === 'APPROVED' ? 'approved' : `not approved. Reason: ${request.reviewReason ?? 'not given'}`;
     await sendTemplateViaWhatsApp(doctor.user.mobile, template, process.env.CONSULT_WA_LANGUAGE || 'en', [{
         type: 'body',

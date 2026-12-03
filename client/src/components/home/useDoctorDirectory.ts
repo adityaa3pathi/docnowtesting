@@ -17,8 +17,11 @@ export function loadDoctorDirectory(): Promise<DoctorSummary[]> {
     return pending;
 }
 
-export function useDoctorDirectory() {
-    return useApi(loadDoctorDirectory, []);
+const NO_DOCTORS = () => Promise.resolve([] as DoctorSummary[]);
+
+/** `enabled` false (consult flag off): no request, an empty list. */
+export function useDoctorDirectory(enabled = true) {
+    return useApi(enabled ? loadDoctorDirectory : NO_DOCTORS, [enabled]);
 }
 
 /** Test helper. */

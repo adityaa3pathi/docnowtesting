@@ -25,57 +25,60 @@ export function isSessionUsable(session: { revokedAt: Date | null; replacedById:
     return !session.revokedAt || !!session.replacedById;
 }
 
-export const authMiddleware = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
-    // Extract token: First check cookies (web), then Authorization header (mobile/fallback)
-    let token = req.cookies?.docnow_access;
+/** The access token from the web cookie, or the Authorization header (mobile/fallback). */
+export function accessTokenFrom(req: Request): string | undefined {
+    const cookie = req.cookies?.docnow_access;
+    if (cookie) return cookie;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) return authHeader.split(' ')[1];
+    return undefined;
+}
 
-    if (!token) {
-        const authHeader = req.headers.authorization;
-        if (authHeader && authHeader.startsWith('Bearer ')) {
-            token = authHeader.split(' ')[1];
-        }
+export type AccessCheck =
+    | { ok: true; user: { id: string; role: string } }
+    | { ok: false; error: string };
+
+/** Every check authMiddleware makes on a token: signature, account, block, token version, session. */
+export async function verifyAccessToken(token: string): Promise<AccessCheck> {
+    let decoded: { userId: string; tokenVersion: number; sessionId?: string };
+    try {
+        decoded = jwt.verify(token, JWT_SECRET!) as typeof decoded;
+    } catch (error) {
+        logger.warn({ error }, 'access_token_verification_failed');
+        return { ok: false, error: 'Invalid or expired token' };
     }
 
+    const [user, session] = await Promise.all([
+        prisma.user.findUnique({
+            where: { id: decoded.userId },
+            select: { id: true, status: true, tokenVersion: true, role: true }
+        }),
+        decoded.sessionId
+            ? prisma.session.findUnique({ where: { id: decoded.sessionId }, select: { revokedAt: true, replacedById: true } })
+            : Promise.resolve(undefined),
+    ]);
+
+    if (!user) return { ok: false, error: 'User not found' };
+    if (user.status === 'BLOCKED') return { ok: false, error: 'Account is blocked' };
+    if (user.tokenVersion !== decoded.tokenVersion) return { ok: false, error: 'Session expired. Please log in again.' };
+    if (!isSessionUsable(session)) return { ok: false, error: 'Session expired. Please log in again.' };
+    return { ok: true, user: { id: user.id, role: user.role } };
+}
+
+export const authMiddleware = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
+    const token = accessTokenFrom(req);
     if (!token) {
         res.status(401).json({ error: 'Authorization token missing' });
         return;
     }
 
     try {
-        const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; tokenVersion: number; sessionId?: string };
-
-        // Check user status and tokenVersion, and that the token's own session was not ended
-        const [user, session] = await Promise.all([
-            prisma.user.findUnique({
-                where: { id: decoded.userId },
-                select: { id: true, status: true, tokenVersion: true }
-            }),
-            decoded.sessionId
-                ? prisma.session.findUnique({ where: { id: decoded.sessionId }, select: { revokedAt: true, replacedById: true } })
-                : Promise.resolve(undefined),
-        ]);
-
-        if (!user) {
-            res.status(401).json({ error: 'User not found' });
+        const check = await verifyAccessToken(token);
+        if (!check.ok) {
+            res.status(401).json({ error: check.error });
             return;
         }
-
-        if (user.status === 'BLOCKED') {
-            res.status(401).json({ error: 'Account is blocked' });
-            return;
-        }
-
-        if (user.tokenVersion !== decoded.tokenVersion) {
-            res.status(401).json({ error: 'Session expired. Please log in again.' });
-            return;
-        }
-
-        if (!isSessionUsable(session)) {
-            res.status(401).json({ error: 'Session expired. Please log in again.' });
-            return;
-        }
-
-        req.userId = user.id;
+        req.userId = check.user.id;
         next();
     } catch (error) {
         logger.warn({ error }, 'access_token_verification_failed');

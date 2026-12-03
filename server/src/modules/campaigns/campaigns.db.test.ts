@@ -29,6 +29,9 @@ function fakeExpo(fail?: (call: number, msgs: ExpoMessage[]) => void | Promise<v
     return { sent, send, calls: () => calls };
 }
 
+/** These suites test the sender itself; the push_campaigns flag's gate has its own tests (featureFlags.db.test.ts). */
+const EVERYONE = { all: true } as const;
+
 describeDb('push campaigns (real Postgres)', () => {
     let audienceMod: typeof import('./campaigns.audience');
     let facts: typeof import('./campaigns.facts');
@@ -93,7 +96,7 @@ describeDb('push campaigns (real Postgres)', () => {
         });
     }
 
-    const run = (send: ReturnType<typeof fakeExpo>['send'], at = NOON) => sender.runCampaignSender({ db: testDb, now: () => at, send });
+    const run = (send: ReturnType<typeof fakeExpo>['send'], at = NOON) => sender.runCampaignSender({ db: testDb, now: () => at, send, audience: EVERYONE });
     const deliveries = (campaignId: string) => testDb.pushCampaignDelivery.findMany({ where: { campaignId }, orderBy: { userId: 'asc' } });
 
     describe('marketing facts', () => {
@@ -492,6 +495,43 @@ describeDb('push campaigns (real Postgres)', () => {
         });
     });
 
+    describe('push_campaigns flag off', () => {
+        it('with no testers nothing moves: the campaign waits and nobody is skipped or sent', async () => {
+            const u = await person({ offers: true });
+            const c = await scheduled([u.mobile]);
+            const expo = fakeExpo();
+            await sender.runCampaignSender({ db: testDb, now: () => NOON, send: expo.send, audience: { all: false, userIds: [] } });
+            expect(expo.sent).toHaveLength(0);
+            expect((await testDb.pushCampaign.findUniqueOrThrow({ where: { id: c.id } })).status).toBe('SCHEDULED');
+            expect(await deliveries(c.id)).toHaveLength(0);
+        });
+
+        it('with testers only they get it; everyone else in the audience is skipped as NOT_TESTER', async () => {
+            const tester = await person({ offers: true });
+            const other = await person({ offers: true });
+            const c = await scheduled([tester.mobile, other.mobile]);
+            const expo = fakeExpo();
+            await sender.runCampaignSender({ db: testDb, now: () => NOON, send: expo.send, audience: { all: false, userIds: [tester.id] } });
+            expect(expo.sent).toHaveLength(1);
+            const rows = await deliveries(c.id);
+            expect(rows.find((r) => r.userId === tester.id)?.status).toBe('SENT');
+            expect(rows.find((r) => r.userId === other.id)).toMatchObject({ status: 'SKIPPED', skipReason: 'NOT_TESTER' });
+        });
+
+        it('reads the flag itself: seeded off with no testers, a super admin existing does not start the campaign', async () => {
+            await makeUser('SUPER_ADMIN');
+            const { invalidateFeatureCache } = await import('../../services/featureFlags');
+            invalidateFeatureCache();
+            const u = await person({ offers: true });
+            const c = await scheduled([u.mobile]);
+            const expo = fakeExpo();
+            await sender.runCampaignSender({ db: testDb, now: () => NOON, send: expo.send });
+            expect(expo.sent).toHaveLength(0);
+            expect((await testDb.pushCampaign.findUniqueOrThrow({ where: { id: c.id } })).status).toBe('SCHEDULED');
+            expect(await deliveries(c.id)).toHaveLength(0);
+        });
+    });
+
     describe('dry runs (fake sender)', () => {
         it('one recipient', async () => {
             const u = await person({ offers: true });
@@ -511,7 +551,7 @@ describeDb('push campaigns (real Postgres)', () => {
             const sizes: number[] = [];
             const send = async (m: ExpoMessage[]) => { sizes.push(m.length); return expo.send(m); };
             for (let i = 0; i < 20; i++) {
-                await sender.runCampaignSender({ db: testDb, now: () => new Date(NOON.getTime() + i * 60_000), send });
+                await sender.runCampaignSender({ db: testDb, now: () => new Date(NOON.getTime() + i * 60_000), send, audience: EVERYONE });
                 if ((await testDb.pushCampaign.findUniqueOrThrow({ where: { id: c.id } })).status === 'SENT') break;
             }
             const done = await testDb.pushCampaign.findUniqueOrThrow({ where: { id: c.id } });

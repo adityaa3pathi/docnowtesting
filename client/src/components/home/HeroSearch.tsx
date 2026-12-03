@@ -17,7 +17,7 @@ const productHref = (item: SearchResultItem) =>
  * One search box for both halves of DocNow: doctors (by name, specialty or symptom, matched on the
  * already-loaded doctor list) and lab tests & packages (from the catalog).
  */
-export function HeroSearch() {
+export function HeroSearch({ withDoctors = true }: { withDoctors?: boolean }) {
     const router = useRouter();
     const listId = useId();
     const [query, setQuery] = useState('');
@@ -25,8 +25,8 @@ export function HeroSearch() {
     const box = useRef<HTMLFormElement>(null);
     const debounced = useDebounce(query, 250);
     const tests = useGlobalSearch(debounced);
-    const directory = useDoctorDirectory();
-    const doctors = query.trim() ? searchDoctors(directory.data ?? [], query).slice(0, 3) : [];
+    const directory = useDoctorDirectory(withDoctors);
+    const doctors = withDoctors && query.trim() ? searchDoctors(directory.data ?? [], query).slice(0, 3) : [];
     const q = query.trim();
 
     useEffect(() => {
@@ -52,7 +52,7 @@ export function HeroSearch() {
     const showPanel = open && q.length > 0;
     return (
         <form ref={box} role="search" onSubmit={submit} className="relative w-full">
-            <label htmlFor={`${listId}-input`} className="sr-only">Search doctors, specialties, symptoms or lab tests</label>
+            <label htmlFor={`${listId}-input`} className="sr-only">{withDoctors ? 'Search doctors, specialties, symptoms or lab tests' : 'Search lab tests and health packages'}</label>
             <div className="flex items-center gap-3 rounded-2xl bg-white px-4 py-2 shadow-[0_12px_40px_rgba(20,0,60,0.35)] ring-1 ring-black/5 focus-within:ring-2 focus-within:ring-white/70">
                 <Search className="h-5 w-5 shrink-0 text-primary" aria-hidden />
                 <input
@@ -65,7 +65,7 @@ export function HeroSearch() {
                     }}
                     onFocus={() => setOpen(true)}
                     onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
-                    placeholder="Search doctors, symptoms or lab tests"
+                    placeholder={withDoctors ? 'Search doctors, symptoms or lab tests' : 'Search lab tests and health packages'}
                     autoComplete="off"
                     role="combobox"
                     aria-autocomplete="list"
@@ -115,9 +115,11 @@ export function HeroSearch() {
                         <Link href={`/search?q=${encodeURIComponent(q)}`} onClick={() => setOpen(false)} className="rounded-full bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100">
                             All lab tests for “{q}”
                         </Link>
+                        {withDoctors && (
                         <Link href="/consult" onClick={() => setOpen(false)} className="rounded-full bg-primary/10 px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/15">
                             Browse all doctors
                         </Link>
+                        )}
                     </div>
                 </div>
             )}

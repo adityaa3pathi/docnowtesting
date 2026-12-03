@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Facebook, Instagram, Linkedin, Mail, Phone, MapPin, ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { DocnowLogo } from './DocnowLogo';
+import { useFeature } from '@/contexts/FeaturesContext';
 import {
     SUPPORT_ADDRESS,
     SUPPORT_EMAIL,
@@ -54,6 +55,7 @@ function FooterAccordion({ title, children, defaultOpen = false }: AccordionSect
 }
 
 export function Footer() {
+    const consultOn = useFeature('consult');
     return (
         <footer className="border-t border-border bg-white">
             <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 md:py-12">
@@ -76,11 +78,13 @@ export function Footer() {
                                     About Us
                                 </Link>
                             </li>
+                            {consultOn && (
                             <li>
                                 <Link href="/consult" className="text-sm font-medium text-muted-foreground hover:text-primary transition-colors">
                                     Consult a Doctor
                                 </Link>
                             </li>
+                            )}
                             <li>
                                 <Link href="/search" className="text-sm font-medium text-muted-foreground hover:text-primary transition-colors">
                                     Tests & Packages

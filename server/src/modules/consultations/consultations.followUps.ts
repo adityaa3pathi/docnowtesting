@@ -9,6 +9,7 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../../db';
 import { logger } from '../../utils/logger';
+import type { MessageScope } from '../../services/featureFlags';
 import { sendTemplateViaWhatsApp, type WappieTemplateComponent } from '../../services/wappieWhatsApp';
 import { deliverPush, pushDisabled, sendViaExpo, type ExpoSend } from '../../services/expoPush';
 import { MAX_ATTEMPTS, claim } from './consultations.notifications';
@@ -184,7 +185,8 @@ export function followUpPush(r: Row, day: string, now = new Date()) {
     };
 }
 
-type Deps = { db?: PrismaClient; now?: Date; send?: Send; pushSend?: ExpoSend; template?: string | null; pageSize?: number };
+/** `scope`: consult flag off, only testers are messaged (featureFlags.consultMessageScope). */
+type Deps = { db?: PrismaClient; now?: Date; send?: Send; pushSend?: ExpoSend; template?: string | null; pageSize?: number; scope?: MessageScope };
 
 /**
  * Sends the follow-up reminders that are due: WhatsApp when its template is configured, push when
@@ -208,7 +210,7 @@ export async function sendDueFollowUps(deps: Deps = {}) {
     // reminders are already out before any per-note query.
     for (let cursor: string | undefined; ;) {
         const rows = await db.consultationNote.findMany({
-            where: { followUpOn: { gte: dayToDate(today)!, lte: dayToDate(addDays(today, 1))! }, consultation: { status: 'COMPLETED' } },
+            where: { followUpOn: { gte: dayToDate(today)!, lte: dayToDate(addDays(today, 1))! }, consultation: { status: 'COMPLETED', ...(deps.scope ? { AND: [deps.scope.where] } : {}) } },
             select: { id: true, ...select },
             orderBy: { id: 'asc' },
             take: page,

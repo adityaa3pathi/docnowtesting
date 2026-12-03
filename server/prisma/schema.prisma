@@ -146,6 +146,9 @@ model User {
   notificationConsents   NotificationConsentEvent[]
   medicineReminderPlans  MedicineReminderPlan[]
   instantRequests        InstantRequest[]
+
+  // Feature flags: flags this account can see while they are off for everyone else.
+  featureFlagTesters FeatureFlagTester[]
 }
 
 model Session {
@@ -1897,7 +1900,7 @@ model PushCampaignDelivery {
   campaignId    String
   userId        String
   status        PushDeliveryStatus @default(QUEUED)
-  skipReason    String? // OPTED_OUT | NO_APP | CAPPED | RECENTLY_PAID | INACTIVE | CANCELLED | EXPIRED | INTERRUPTED | REJECTED | SEND_ERROR
+  skipReason    String? // OPTED_OUT | NO_APP | CAPPED | RECENTLY_PAID | INACTIVE | NOT_TESTER | CANCELLED | EXPIRED | INTERRUPTED | REJECTED | SEND_ERROR
   claimedAt     DateTime? // set when a sender run takes the row; a claimed row is never sent again
   ticketIds     String[]           @default([])
   sentAt        DateTime?
@@ -1923,4 +1926,48 @@ model PushTicket {
 
   @@index([checkedAt, createdAt])
   @@index([deliveryId])
+}
+
+// ============================================
+// FEATURE FLAGS (dark launch)
+// ============================================
+
+// A feature that can be live in the code but hidden. Off: only super admins and the flag's testers
+// see it (everyone else gets 404). On: everyone. A key with no row counts as off.
+model FeatureFlag {
+  key         String              @id
+  enabled     Boolean             @default(false)
+  description String?
+  updatedById String?
+  updatedAt   DateTime            @updatedAt
+  createdAt   DateTime            @default(now())
+  testers     FeatureFlagTester[]
+}
+
+model FeatureFlagTester {
+  flagKey   String
+  userId    String
+  addedById String?
+  createdAt DateTime    @default(now())
+  flag      FeatureFlag @relation(fields: [flagKey], references: [key], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([flagKey, userId])
+  @@index([userId])
+}
+
+// Append-only history of every flag change. Actor and tester ids are kept as plain text (no foreign
+// key) so the history survives account deletion.
+model FeatureFlagAudit {
+  id           String   @id @default(uuid())
+  flagKey      String
+  // ENABLED | DISABLED | TESTER_ADDED | TESTER_REMOVED
+  action       String
+  actorId      String
+  oldValue     Json?
+  newValue     Json?
+  targetUserId String?
+  createdAt    DateTime @default(now())
+
+  @@index([flagKey, createdAt])
 }

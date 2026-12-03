@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
-import { consistencyViolations, describeDb, makeDoctor, makePatient, makeUser, resetConsultData, testDb } from './test/db';
+import { consistencyViolations, describeDb, makeDoctor, makePatient, makeUser, resetConsultData, setFeatureFlag, testDb } from './test/db';
 import { FakeRazorpay } from './test/fakeRazorpay';
 
 describeDb('instant consults: Consult a Doc now (real Postgres)', () => {
@@ -19,9 +19,12 @@ describeDb('instant consults: Consult a Doc now (real Postgres)', () => {
         cancellation = await import('./consultations.cancellation');
         noShow = await import('./consultations.noShow');
         room = await import('./consultations.room');
+        // The matcher rings everyone only while consult is on (off: testers only, see featureFlags.db.test.ts).
+        await setFeatureFlag('consult', true);
         gp = await testDb.specialty.upsert({ where: { name: 'General Physician' }, update: { slug: 'general-physician', isActive: true }, create: { name: 'General Physician', slug: 'general-physician' } });
     });
     afterAll(async () => {
+        await setFeatureFlag('consult', false);
         await testDb?.$disconnect();
     });
     beforeEach(async () => {
@@ -115,6 +118,19 @@ describeDb('instant consults: Consult a Doc now (real Postgres)', () => {
         expect((await row(view.id)).status).toBe('RINGING');
         expect(await testDb.consultation.count()).toBe(0);
         expect(razorpay.orders).toHaveLength(0);
+    });
+
+    it('consult flag off: a tester\'s request rings only doctors who are testers too', async () => {
+        const now = new Date();
+        const d = await onlineGp(now);
+        const p = await asker();
+        const view = await instant.startInstant(
+            { userId: p.user.id, patientId: p.patient.id, reason: 'Fever since yesterday' },
+            { db: db(), now, audience: { all: false, userIds: [p.user.id] } },
+        );
+        expect((await row(view.id)).status).toBe('SEARCHING');
+        await instant.advanceInstant({ db: db(), now: at(now, 10), audience: { all: false, userIds: [p.user.id, d.user.id] } });
+        expect(await row(view.id)).toMatchObject({ status: 'RINGING', doctorId: d.profile.id });
     });
 
     it('rings one free doctor for one patient when two patients race, and queues the other', async () => {

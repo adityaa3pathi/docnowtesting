@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 
 import { Footer } from '@/components/Footer';
+import { publicFeatures } from '@/lib/features.server';
 import { Card } from '@/components/ui';
 import { CareLoop } from '@/components/home/CareLoop';
 import { FamilyCareSpotlight } from '@/components/home/FamilyCareSpotlight';
@@ -63,7 +64,10 @@ function SectionHeading({ badge, badgeIcon: BadgeIcon, badgeTone, title, subtitl
 }
 
 // ────────────────────── Page (Server Component — NO "use client")
-export default function Home() {
+export default async function Home() {
+  // The public answer only (cached 30 s), so the page stays static and crawlers never see a
+  // hidden feature. Testers reach consult from the header link instead.
+  const { consult } = await publicFeatures();
   return (
     <main className="flex min-h-screen flex-col bg-white pb-20 md:pb-0">
 
@@ -74,16 +78,18 @@ export default function Home() {
       >
         {/* Full-bleed carousel background — md: and up only, z-0 behind content */}
         <HeroCarousel />
-        <HeroDualPillars />
+        <HeroDualPillars consult={consult} />
 
         <div className="absolute -bottom-14 left-1/2 z-20 hidden w-[calc(100%-5rem)] max-w-4xl -translate-x-1/2 lg:block">
-          <HeroStatsCard />
+          <HeroStatsCard consult={consult} />
         </div>
         <div className="relative z-20 mx-4 -mb-4 lg:hidden">
-          <HeroStatsCard />
+          <HeroStatsCard consult={consult} />
         </div>
       </section>
 
+      {/* Sections 2–5 are about doctor consultations: behind the consult flag. */}
+      {consult && (<>
       {/* ═══════════ 2. TOP SPECIALTIES ═══════════ */}
       <section className="bg-white pb-16 pt-24 md:pb-24 lg:pt-32">
         <RevealSection className="container mx-auto max-w-7xl px-4">
@@ -133,6 +139,8 @@ export default function Home() {
         </RevealSection>
       </section>
 
+      </>)}
+
       {/* ═══════════ 6. HEALTH PACKAGES & LAB TESTS — Client Islands ═══════════ */}
       <section className="bg-gradient-to-b from-white to-gray-50/50 py-16 md:py-24">
         <RevealSection className="container mx-auto max-w-7xl px-4">
@@ -177,8 +185,8 @@ export default function Home() {
             title="Why Choose DOCNOW?"
             subtitle="Trusted doctors and certified labs, with your privacy protected at every step"
           />
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {whyChooseUs.map((feature) => (
+          <div className={`grid grid-cols-1 gap-6 sm:grid-cols-2 ${consult ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+            {whyChooseUs.filter((f) => consult || f.title !== 'Verified Doctors').map((feature) => (
               <Card
                 key={feature.title}
                 className={`group border-gray-100 p-6 text-center transition-all duration-300 hover:shadow-lg sm:p-8 ${feature.border}`}
