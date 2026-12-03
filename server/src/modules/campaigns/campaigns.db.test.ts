@@ -476,6 +476,20 @@ describeDb('push campaigns (real Postgres)', () => {
             expect((await call(adminApp, 'POST', '/admin/push-campaigns', admin, { ...draft, kind: 'PROMOTIONAL', audience: { role: 'DOCTORS' }, expiresAt: new Date(Date.now() + 86_400_000).toISOString() })).body.error).toMatch(/service updates only/);
             expect((await call(adminApp, 'POST', '/admin/push-campaigns', admin, { ...draft, title: 'x'.repeat(51) })).status).toBe(400);
         });
+
+        it('gives the composer its links, settings, cities, promo codes and camps', async () => {
+            const admin = await makeUser('SUPER_ADMIN');
+            const promo = await testDb.promoCode.create({ data: { code: `P14${randomUUID().slice(0, 6).toUpperCase()}`, discountType: 'FLAT', discountValue: 50 } });
+            const camp = await testDb.camp.create({
+                data: { name: 'Aliganj camp', location: 'Park', city: 'Lucknow', pincode: '226024', startDate: NOON, endDate: IN_A_WEEK, price: 299, familyPrice: 499 },
+            });
+            const r = await call(adminApp, 'GET', '/admin/push-campaigns/options', admin);
+            expect(r.status).toBe(200);
+            expect(r.body.links).toHaveProperty('home');
+            expect(r.body.settings).toMatchObject({ dailyCap: expect.any(Number) });
+            expect(r.body.promos).toContainEqual({ id: promo.id, code: promo.code, isActive: true });
+            expect(r.body.camps).toContainEqual(expect.objectContaining({ id: camp.id, name: 'Aliganj camp', city: 'Lucknow' }));
+        });
     });
 
     describe('dry runs (fake sender)', () => {

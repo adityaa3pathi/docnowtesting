@@ -37,6 +37,7 @@ import {
     ClipboardCheck,
     CalendarClock,
     Radio,
+    Megaphone,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/contexts/AuthContext';
@@ -59,6 +60,7 @@ const navItems = [
     { id: 'callbacks', label: 'Callbacks', icon: PhoneCall, href: '/super-admin/callbacks' },
     { id: 'corporate-inquiries', label: 'Corporate Inquiries', icon: Building2, href: '/super-admin/corporate-inquiries' },
     { id: 'referrals', label: 'Referrals', icon: Gift, href: '/super-admin/referrals' },
+    { id: 'notifications', label: 'Push Campaigns', icon: Megaphone, href: '/super-admin/notifications' },
     { id: 'settings', label: 'System Settings', icon: Settings, href: '/super-admin/settings' },
     { id: 'camps', label: 'Health Camps', icon: Tent, href: '/super-admin/camps' },
     { id: 'failed-orders', label: 'Failed Orders', icon: AlertTriangle, href: '/super-admin/failed-orders' },
