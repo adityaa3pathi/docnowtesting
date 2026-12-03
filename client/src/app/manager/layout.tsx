@@ -26,6 +26,8 @@ import toast from 'react-hot-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { DocnowLogo } from '@/components/DocnowLogo';
 import api, { getAccessToken } from '@/lib/api';
+import { useFeatures } from '@/contexts/FeaturesContext';
+import type { FeatureKey } from '@/lib/features';
 
 type NavItem = {
     id: string;
@@ -33,6 +35,8 @@ type NavItem = {
     icon: any;
     href: string;
     badge?: string;
+    /** Shown only while this feature flag is on for the viewer. */
+    feature?: FeatureKey;
 };
 
 const navItems: NavItem[] = [
@@ -44,7 +48,7 @@ const navItems: NavItem[] = [
     { id: 'abandoned-carts', label: 'Abandoned Carts', icon: ShoppingBag, href: '/manager/abandoned-carts' },
     { id: 'callbacks', label: 'Callbacks', icon: PhoneCall, href: '/manager/callbacks' },
     { id: 'corporate-inquiries', label: 'Corporate Inquiries', icon: Building2, href: '/manager/corporate-inquiries' },
-    { id: 'consult-attendance', label: 'Consult No-shows', icon: UserX, href: '/manager/consult-attendance' },
+    { id: 'consult-attendance', label: 'Consult No-shows', icon: UserX, href: '/manager/consult-attendance', feature: 'consult' },
     { id: 'settings', label: 'Settings', icon: Settings, href: '/manager/settings' },
 ];
 
@@ -52,6 +56,8 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
     const router = useRouter();
     const pathname = usePathname();
     const { logout, isInitialized } = useAuth();
+    const { features } = useFeatures();
+    const visibleNav = navItems.filter((item) => !item.feature || features[item.feature]);
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [managerName, setManagerName] = useState('Manager');
@@ -113,7 +119,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
                     </div>
                     <nav className="flex-1 px-3 py-4">
                         <ul className="space-y-1">
-                            {navItems.map((item) => {
+                            {visibleNav.map((item) => {
                                 const Icon = item.icon;
                                 return (
                                     <li key={item.id}>
@@ -164,7 +170,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
                 {/* Navigation */}
                 <nav className="flex-1 px-3 py-4 overflow-y-auto">
                     <ul className="space-y-1">
-                        {navItems.map((item) => {
+                        {visibleNav.map((item) => {
                             const isActive = getActiveItem() === item.id;
                             const Icon = item.icon;
                             return (
@@ -257,7 +263,7 @@ export default function ManagerLayout({ children }: { children: React.ReactNode 
                 </div>
                 <nav className="flex-1 px-3 py-4 overflow-y-auto">
                     <ul className="space-y-1">
-                        {navItems.map((item) => {
+                        {visibleNav.map((item) => {
                             const isActive = getActiveItem() === item.id;
                             const Icon = item.icon;
                             return (

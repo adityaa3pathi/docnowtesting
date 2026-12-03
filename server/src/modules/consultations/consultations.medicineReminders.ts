@@ -18,6 +18,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../db';
 import { logger } from '../../utils/logger';
+import type { MessageScope } from '../../services/featureFlags';
 import { sendTemplateViaWhatsApp, type WappieTemplateComponent } from '../../services/wappieWhatsApp';
 import { deliverPush, pushDisabled, sendViaExpo, type ExpoSend } from '../../services/expoPush';
 import { MAX_ATTEMPTS, claim } from './consultations.notifications';
@@ -395,7 +396,8 @@ export function refillWhatsApp(p: PlanRow, due: DueRefill): { body: string[]; pa
     };
 }
 
-type Deps = { db?: PrismaClient; now?: Date; send?: Send; pushSend?: ExpoSend; template?: string | null; pageSize?: number };
+/** `scope`: consult flag off, only testers are messaged (featureFlags.consultMessageScope). */
+type Deps = { db?: PrismaClient; now?: Date; send?: Send; pushSend?: ExpoSend; template?: string | null; pageSize?: number; scope?: MessageScope };
 
 /**
  * Sends the medicine and refill reminders that are due. Each (consultation, reminder, person,
@@ -483,7 +485,7 @@ export async function sendDueMedicineReminders(deps: Deps = {}) {
     let failed = 0;
     for (let cursor: string | undefined; ;) {
         const plans = await db.medicineReminderPlan.findMany({
-            where: { enabled: true, endsOn: { gte: today } },
+            where: { enabled: true, endsOn: { gte: today }, ...(deps.scope ? { userId: { in: [...deps.scope.userIds] }, consultation: deps.scope.where } : {}) },
             select: planSelect,
             orderBy: { id: 'asc' },
             take: page,

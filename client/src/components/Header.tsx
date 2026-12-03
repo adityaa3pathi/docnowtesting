@@ -18,6 +18,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useLocation } from '@/contexts/LocationContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { useFeature } from '@/contexts/FeaturesContext';
 import { useCart } from '@/contexts/CartContext';
 import { useAuthGate } from '@/contexts/AuthGateContext';
 
@@ -54,6 +55,7 @@ export function Header() {
     const hideSearch = pathname === '/' || ['/search', '/profile', '/cart', '/thank-you'].some(p => pathname.startsWith(p));
     const { selectedCity, selectedPincode, updateCity, checkAndSetPincode, serviceabilityStatus } = useLocation();
     const { user, isAuthenticated, logout } = useAuth();
+    const consultOn = useFeature('consult');
     const { cartCount } = useCart();
     const { openAuthDialog } = useAuthGate();
 
@@ -239,7 +241,8 @@ export function Header() {
 
                     {/* Desktop Nav Links */}
                     <div className="hidden xl:flex items-center gap-4 2xl:gap-5">
-                        {/* Consult a Doctor: the telehealth pillar, as a purple pill */}
+                        {/* Consult a Doctor: the telehealth pillar, as a purple pill (consult flag) */}
+                        {consultOn && (
                         <Link
                             href="/consult"
                             className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-base font-bold leading-none transition-colors ${pathname.startsWith('/consult') ? 'bg-primary text-white' : 'bg-primary/10 text-primary hover:bg-primary/15'}`}
@@ -247,6 +250,7 @@ export function Header() {
                             <Stethoscope className="h-4 w-4" aria-hidden />
                             Consult a Doctor
                         </Link>
+                        )}
                         <Link
                             href="/search"
                             className={`whitespace-nowrap text-gray-700 font-semibold text-base leading-none transition-colors hover:text-primary ${pathname.startsWith('/search') || pathname.startsWith('/tests') || pathname.startsWith('/packages') ? 'text-primary underline underline-offset-4' : ''}`}
@@ -418,7 +422,7 @@ export function Header() {
                         </Link>
 
                         {/* Doctor Dashboard */}
-                        {isAuthenticated && (
+                        {isAuthenticated && consultOn && (
                             <Link
                                 href={doctorNavLink.href}
                                 className="border border-teal-600 text-teal-600 font-semibold text-sm px-4 py-2 rounded-[7px] hover:bg-teal-50 transition-all flex items-center gap-1.5 whitespace-nowrap"
@@ -607,14 +611,14 @@ export function Header() {
                             <Search className="w-4 h-4 text-gray-400" />
                             Home
                         </Link>
-                        <Link
+                        {consultOn && <Link
                             href="/consult"
                             onClick={() => setIsMobileMenuOpen(false)}
                             className={`flex items-center gap-3 px-3 py-3 rounded-xl text-sm font-bold transition-all ${pathname.startsWith('/consult') ? 'bg-primary text-white' : 'bg-primary/5 text-primary hover:bg-primary/10'}`}
                         >
                             <Stethoscope className={`w-4 h-4 ${pathname.startsWith('/consult') ? 'text-white' : 'text-primary'}`} />
                             Consult a Doctor
-                        </Link>
+                        </Link>}
                         <Link
                             href="/search?type=TEST"
                             onClick={() => setIsMobileMenuOpen(false)}
@@ -631,7 +635,7 @@ export function Header() {
                             <FlaskConical className="w-4 h-4 text-gray-400" />
                             Health Packages
                         </Link>
-                        {isAuthenticated && (
+                        {isAuthenticated && consultOn && (
                             <Link
                                 href="/doctor"
                                 onClick={() => setIsMobileMenuOpen(false)}

@@ -103,3 +103,13 @@ export async function consistencyViolations(): Promise<{ id: string; problem: st
         WHERE c.status::text IN (${active}) AND s.status <> 'BOOKED'
     `);
 }
+
+/**
+ * Switches a feature flag in the test database and drops this test file's flag cache. Suites that
+ * exercise a gated job turn its flag on (the migration seeds every flag off) and back off after.
+ */
+export async function setFeatureFlag(key: 'consult' | 'push_campaigns', enabled: boolean) {
+    await testDb.featureFlag.upsert({ where: { key }, update: { enabled }, create: { key, enabled } });
+    const { invalidateFeatureCache } = await import('../../../services/featureFlags');
+    invalidateFeatureCache();
+}

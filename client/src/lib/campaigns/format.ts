@@ -47,6 +47,7 @@ export const STATUS_LABEL: Record<CampaignStatus, { label: string; tone: Tone }>
 export const SKIP_REASON_LABEL: Record<string, string> = {
     OPTED_OUT: 'Switched offers or updates off',
     INACTIVE: 'Account deleted or blocked',
+    NOT_TESTER: 'Not a tester (push campaigns were off)',
     NO_APP: 'No phone with the app',
     CAPPED: 'Daily or weekly offer cap reached',
     EXPIRED: 'Expired before it could be sent',

@@ -77,7 +77,7 @@ afterEach(() => {
 
 describe('dual-pillar hero', () => {
     it('gives doctor consultations and lab tests equal cards with the right routes', async () => {
-        const el = await mount(<HeroDualPillars />);
+        const el = await mount(<HeroDualPillars consult />);
         expect(el.querySelector('h1')?.textContent).toContain('Complete Healthcare, Delivered Home');
         expect($(el, 'hero-card-consult')?.textContent).toContain('Video Doctor Consultation');
         expect($(el, 'hero-card-tests')?.textContent).toContain('NABL & CAP Accredited Labs');
@@ -89,13 +89,13 @@ describe('dual-pillar hero', () => {
 
     it('leaves the price out when no doctor fee is known', async () => {
         vi.mocked(consult.doctors).mockRejectedValue(new Error('offline'));
-        const el = await mount(<HeroDualPillars />);
+        const el = await mount(<HeroDualPillars consult />);
         expect($(el, 'consult-from-fee')).toBeNull();
         expect($(el, 'hero-cta-consult')?.textContent).toContain('Consult a Doctor');
     });
 
     it('searches doctors by symptom from the hero search box', async () => {
-        const el = await mount(<HeroDualPillars />);
+        const el = await mount(<HeroDualPillars consult />);
         const input = $(el, 'hero-search-input') as HTMLInputElement;
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
         await act(async () => {
@@ -108,8 +108,24 @@ describe('dual-pillar hero', () => {
         expect(results?.querySelector('a[href="/consult/doctors/d-2"]')).not.toBeNull();
     });
 
+    it('shows only the lab half, with no doctor request, while consult is off', async () => {
+        const el = await mount(<HeroDualPillars consult={false} />);
+        expect($(el, 'hero-card-consult')).toBeNull();
+        expect($(el, 'hero-card-tests')).not.toBeNull();
+        expect(el.textContent).not.toContain('Consult');
+        expect(el.querySelector('a[href^="/consult"]')).toBeNull();
+        expect(consult.doctors).not.toHaveBeenCalled();
+    });
+
+    it('drops the doctor count from the stats strip while consult is off', async () => {
+        const el = await mount(<HeroStatsCard consult={false} />);
+        expect($(el, 'doctor-count')).toBeNull();
+        expect(el.textContent).not.toContain('Verified Doctors');
+        expect(el.textContent).toContain('50K+');
+    });
+
     it('shows the live verified doctor count in the stats strip', async () => {
-        const el = await mount(<HeroStatsCard />);
+        const el = await mount(<HeroStatsCard consult />);
         expect($(el, 'doctor-count')?.textContent).toBe('2');
         expect(el.textContent).toContain('50K+');
         expect(el.textContent).toContain('Verified Doctors');

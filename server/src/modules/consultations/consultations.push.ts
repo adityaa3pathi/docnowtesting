@@ -15,6 +15,7 @@
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../../db';
+import { consultMessageScope, type MessageScope } from '../../services/featureFlags';
 import { deliverPush, pushDisabled, sendViaExpo, type ExpoMessage, type ExpoSend, type PushChannelId } from '../../services/expoPush';
 import { logger } from '../../utils/logger';
 import { claim, dueNotices, LOOKBACK_MS, noticeKey, type AnyRecipient, type NoticeKind } from './consultations.notifications';
@@ -179,7 +180,8 @@ export function pushMessage(kind: PushKind, to: AnyRecipient, c: PushRow): Consu
     };
 }
 
-type Deps = { db?: PrismaClient; now?: Date; send?: ExpoSend; consultationId?: string };
+/** `scope`: consult flag off, only testers are messaged (featureFlags.consultMessageScope). */
+type Deps = { db?: PrismaClient; now?: Date; send?: ExpoSend; consultationId?: string; scope?: MessageScope };
 
 export async function sendDuePushes(deps: Deps = {}) {
     // Tests and local runs without push set EXPO_PUSH_DISABLED=1; an injected sender still runs.
@@ -193,6 +195,7 @@ export async function sendDuePushes(deps: Deps = {}) {
             status: { in: ['CONFIRMED', 'WAITING', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW_DOCTOR', 'NO_SHOW_PATIENT', 'REFUNDED'] },
             startsAt: { gte: new Date(now.getTime() - LOOKBACK_MS) },
             ...(deps.consultationId ? { id: deps.consultationId } : {}),
+            ...(deps.scope ? { AND: [deps.scope.where] } : {}),
         },
         select,
         orderBy: { startsAt: 'asc' },
@@ -219,6 +222,7 @@ export async function sendDuePushes(deps: Deps = {}) {
             const userId = to === 'doctor' ? c.doctor.userId : to === 'family' ? familyUser(c) : c.userId;
             // The booker signed in with the patient's own phone: one person, so one push is enough.
             if (!userId || (to === 'family' && userId === c.userId)) continue;
+            if (deps.scope && !deps.scope.userIds.has(userId)) continue;
             const tokens = tokensByUser.get(userId);
             // No phone registered: nothing is claimed, so it still goes out if one registers while it is due.
             if (!tokens?.length) continue;
@@ -248,7 +252,9 @@ export async function sendDuePushes(deps: Deps = {}) {
 
 /** Sends whatever is due for one consultation now, without waiting for the next minute. Never throws. */
 export function kickConsultPushes(consultationId: string) {
-    sendDuePushes({ consultationId }).catch((e: unknown) =>
+    consultMessageScope()
+        .then((gate) => (gate.skip ? undefined : sendDuePushes({ consultationId, scope: gate.scope })))
+        .catch((e: unknown) =>
         logger.warn({ consultationId, error: e instanceof Error ? e.message : String(e) }, 'consult_push_kick_failed'),
     );
 }

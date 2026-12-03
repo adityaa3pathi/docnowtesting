@@ -5,6 +5,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import {
     LayoutDashboard,
+    ToggleRight,
     BarChart3,
     Users,
     ShoppingCart,
@@ -62,6 +63,7 @@ const navItems = [
     { id: 'referrals', label: 'Referrals', icon: Gift, href: '/super-admin/referrals' },
     { id: 'notifications', label: 'Push Campaigns', icon: Megaphone, href: '/super-admin/notifications' },
     { id: 'settings', label: 'System Settings', icon: Settings, href: '/super-admin/settings' },
+    { id: 'features', label: 'Feature Flags', icon: ToggleRight, href: '/super-admin/features' },
     { id: 'camps', label: 'Health Camps', icon: Tent, href: '/super-admin/camps' },
     { id: 'failed-orders', label: 'Failed Orders', icon: AlertTriangle, href: '/super-admin/failed-orders' },
     { id: 'consult-doctors', label: 'Consult Doctors', icon: Stethoscope, href: '/super-admin/consult-doctors' },

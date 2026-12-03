@@ -2,6 +2,10 @@
  * Consultation repair job. Same 5-minute cadence as the lab reconciler, with its own lock.
  * Every step is a conditional update, so an overlapping run or a run without the lock is harmless.
  * A hold is expired only after Razorpay confirms nothing was paid on its order.
+ *
+ * Deliberately NOT behind the consult feature flag: it sends no message to anyone, and if consult
+ * is switched off after launch, real bookings already paid must still be confirmed or refunded.
+ * While the flag is off and no real booking exists, every query finds nothing.
  */
 import cron from 'node-cron';
 import { PrismaClient } from '@prisma/client';

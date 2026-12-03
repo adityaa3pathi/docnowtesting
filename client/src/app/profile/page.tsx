@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogTrigger, DialogHeader, DialogTitle, Dialog
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import api from '@/lib/api';
+import { useFeature } from '@/contexts/FeaturesContext';
 
 // Tab loading skeletons
 function ProfileSkeleton() {
@@ -160,6 +161,7 @@ function BentoCard({
 
 function ProfilePageContent() {
     const { isAuthenticated, isInitialized, user, logout } = useAuth();
+    const consultOn = useFeature('consult');
     const router = useRouter();
     const searchParams = useSearchParams();
     
@@ -349,7 +351,7 @@ function ProfilePageContent() {
                     </BentoCard>
 
                     {/* Doctor Consultations - PROMINENT */}
-                    <Link href="/consult/my" className="col-span-2 sm:col-span-2">
+                    {consultOn && <Link href="/consult/my" className="col-span-2 sm:col-span-2">
                         <BentoCard
                             className="min-h-[120px] border-none shadow-2xl sm:min-h-[140px]"
                             gradient="from-[#4b2192] via-purple-600 to-indigo-600"
@@ -359,7 +361,7 @@ function ProfilePageContent() {
                             subtitle="Doctor visits and prescriptions"
                             isLink
                         />
-                    </Link>
+                    </Link>}
 
                     {/* Family */}
                     <BentoCard
@@ -401,6 +403,9 @@ function ProfilePageContent() {
                         <ReferralTab />
                     </BentoCard>
 
+                    {/* Consult-era cards (health details, records, vitals, app review): behind the consult flag */}
+                    {consultOn && (
+                    <>
                     {/* Health details: allergies, conditions, medicines, blood group (self and family) */}
                     <BentoCard
                         className="col-span-2 min-h-[120px] border-none shadow-lg sm:min-h-[140px]"
@@ -452,6 +457,9 @@ function ProfilePageContent() {
                     >
                         <AppReviewTab />
                     </BentoCard>
+
+                    </>
+                    )}
 
                     {/* Manager/Admin Area */}
                     {(isManager || isSuperAdmin) && (

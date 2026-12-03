@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useRef, useCallback } from 'react';
+import { useFeature } from '@/contexts/FeaturesContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { AuthDialog } from '@/components/AuthDialog';
 import { AllergyPromptDialog } from '@/components/health/AllergyPromptDialog';
@@ -63,11 +64,14 @@ export function AuthGateProvider({ children }: { children: React.ReactNode }) {
 
     // A new account is asked about allergies once, after any resumed action has started. The consult
     // booking page asks on its own, so the dialog is skipped there.
+    // Health details are part of consult: no prompt while the consult flag is off for this visitor.
+    const consultOn = useFeature('consult');
     const handleSignedUp = useCallback(() => {
+        if (!consultOn) return;
         setTimeout(() => {
             if (!window.location.pathname.startsWith('/consult/book')) setAllergyPrompt(true);
         }, 800);
-    }, []);
+    }, [consultOn]);
     const closeAllergyPrompt = useCallback(() => setAllergyPrompt(false), []);
 
     return (

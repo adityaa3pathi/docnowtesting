@@ -25,10 +25,12 @@ import { usePromo } from '@/hooks/usePromo';
 import { useCheckout } from '@/hooks/useCheckout';
 import { type CheckoutPaymentMethod } from '@/components/cart/PaymentMethodPicker';
 import { Patient, Address } from '@/types/cart';
+import { useFeature } from '@/contexts/FeaturesContext';
 
 export default function CartPage() {
     const { cart, removeFromCart, updateCartItem, loading, loadFailed, refreshCart } = useCart();
     const router = useRouter();
+    const consultOn = useFeature('consult');
 
     // Data Fetching State
     const [patients, setPatients] = useState<Patient[]>([]);
@@ -185,13 +187,13 @@ export default function CartPage() {
                                     <TestTube2 className="h-5 w-5" aria-hidden />
                                     Browse Tests
                                 </button>
-                                <button
+                                {consultOn && <button
                                     onClick={() => router.push('/consult')}
                                     className="inline-flex items-center justify-center gap-2 rounded-2xl border-2 border-primary bg-white px-6 py-3 font-extrabold text-primary hover:bg-accent"
                                 >
                                     <Stethoscope className="h-5 w-5" aria-hidden />
                                     Consult a Doctor
-                                </button>
+                                </button>}
                             </div>
                         </div>
                 ) : (

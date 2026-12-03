@@ -7,6 +7,8 @@ import { LocationProvider } from "@/contexts/LocationContext";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { CartProvider } from "@/contexts/CartContext";
 import { AuthGateProvider } from "@/contexts/AuthGateContext";
+import { FeaturesProvider } from "@/contexts/FeaturesContext";
+import { publicFeatures } from "@/lib/features.server";
 import { Toaster } from "react-hot-toast";
 import { GlobalHeader } from "@/components/GlobalHeader";
 import { SupportChat } from "@/components/support/SupportChat";
@@ -39,11 +41,14 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Logged-out answer, cached 30 s: pages stay static and a flag that is on for everyone shows
+  // without a flash. FeaturesProvider then asks again for the signed-in account (testers).
+  const features = await publicFeatures();
   return (
     <html lang="en">
       <head>
@@ -76,6 +81,7 @@ export default function RootLayout({
         </noscript>
         <LegacyCookieCleanup />
         <AuthProvider>
+          <FeaturesProvider initial={features}>
           <CartProvider>
             <AuthGateProvider>
             <LocationProvider>
@@ -87,6 +93,7 @@ export default function RootLayout({
             </LocationProvider>
             </AuthGateProvider>
           </CartProvider>
+          </FeaturesProvider>
         </AuthProvider>
       </body>
     </html>

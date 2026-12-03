@@ -17,7 +17,7 @@ const productHref = (item: SearchResultItem) =>
  * One search box for both halves of DocNow: doctors (by name, specialty or symptom, matched on the
  * already-loaded doctor list) and lab tests & packages (from the catalog).
  */
-export function HeroSearch() {
+export function HeroSearch({ withDoctors = true }: { withDoctors?: boolean }) {
     const router = useRouter();
     const listId = useId();
     const [query, setQuery] = useState('');
@@ -25,8 +25,8 @@ export function HeroSearch() {
     const box = useRef<HTMLFormElement>(null);
     const debounced = useDebounce(query, 250);
     const tests = useGlobalSearch(debounced);
-    const directory = useDoctorDirectory();
-    const doctors = query.trim() ? searchDoctors(directory.data ?? [], query).slice(0, 3) : [];
+    const directory = useDoctorDirectory(withDoctors);
+    const doctors = withDoctors && query.trim() ? searchDoctors(directory.data ?? [], query).slice(0, 3) : [];
     const q = query.trim();
 
     useEffect(() => {
