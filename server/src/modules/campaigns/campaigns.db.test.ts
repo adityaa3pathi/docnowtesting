@@ -518,12 +518,17 @@ describeDb('push campaigns (real Postgres)', () => {
             expect(rows.find((r) => r.userId === other.id)).toMatchObject({ status: 'SKIPPED', skipReason: 'NOT_TESTER' });
         });
 
-        it('reads the flag itself when no audience is given (seeded off, no testers: nothing sent)', async () => {
+        it('reads the flag itself: seeded off with no testers, a super admin existing does not start the campaign', async () => {
+            await makeUser('SUPER_ADMIN');
+            const { invalidateFeatureCache } = await import('../../services/featureFlags');
+            invalidateFeatureCache();
             const u = await person({ offers: true });
-            await scheduled([u.mobile]);
+            const c = await scheduled([u.mobile]);
             const expo = fakeExpo();
             await sender.runCampaignSender({ db: testDb, now: () => NOON, send: expo.send });
             expect(expo.sent).toHaveLength(0);
+            expect((await testDb.pushCampaign.findUniqueOrThrow({ where: { id: c.id } })).status).toBe('SCHEDULED');
+            expect(await deliveries(c.id)).toHaveLength(0);
         });
     });
 

@@ -52,7 +52,7 @@ export function HeroSearch({ withDoctors = true }: { withDoctors?: boolean }) {
     const showPanel = open && q.length > 0;
     return (
         <form ref={box} role="search" onSubmit={submit} className="relative w-full">
-            <label htmlFor={`${listId}-input`} className="sr-only">Search doctors, specialties, symptoms or lab tests</label>
+            <label htmlFor={`${listId}-input`} className="sr-only">{withDoctors ? 'Search doctors, specialties, symptoms or lab tests' : 'Search lab tests and health packages'}</label>
             <div className="flex items-center gap-3 rounded-2xl bg-white px-4 py-2 shadow-[0_12px_40px_rgba(20,0,60,0.35)] ring-1 ring-black/5 focus-within:ring-2 focus-within:ring-white/70">
                 <Search className="h-5 w-5 shrink-0 text-primary" aria-hidden />
                 <input
@@ -65,7 +65,7 @@ export function HeroSearch({ withDoctors = true }: { withDoctors?: boolean }) {
                     }}
                     onFocus={() => setOpen(true)}
                     onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
-                    placeholder="Search doctors, symptoms or lab tests"
+                    placeholder={withDoctors ? 'Search doctors, symptoms or lab tests' : 'Search lab tests and health packages'}
                     autoComplete="off"
                     role="combobox"
                     aria-autocomplete="list"
@@ -115,9 +115,11 @@ export function HeroSearch({ withDoctors = true }: { withDoctors?: boolean }) {
                         <Link href={`/search?q=${encodeURIComponent(q)}`} onClick={() => setOpen(false)} className="rounded-full bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100">
                             All lab tests for “{q}”
                         </Link>
+                        {withDoctors && (
                         <Link href="/consult" onClick={() => setOpen(false)} className="rounded-full bg-primary/10 px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/15">
                             Browse all doctors
                         </Link>
+                        )}
                     </div>
                 </div>
             )}

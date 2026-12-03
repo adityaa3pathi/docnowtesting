@@ -129,6 +129,8 @@ describeDb('feature flags (real Postgres)', () => {
             expect((await call('GET', '/api/features', await makeUser())).body.features).toEqual({ consult: false, push_campaigns: false });
             const bad = await fetch(`${base}/api/features`, { headers: { authorization: 'Bearer junk' } });
             expect(bad.status).toBe(200);
+            expect(await bad.json()).toEqual({ features: { consult: false, push_campaigns: false }, sessionRejected: true });
+            expect((await call('GET', '/api/features')).body.sessionRejected).toBeUndefined();
         });
 
         it('on: logged out sees it', async () => {

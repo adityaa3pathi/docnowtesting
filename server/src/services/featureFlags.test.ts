@@ -108,6 +108,9 @@ describe('who background jobs act for', () => {
         expect(!a.all && [...a.userIds].sort()).toEqual(['admin-1', 't1']);
         ff.invalidateFeatureCache();
         expect(ff.audienceEmpty(await ff.featureAudience('consult', fakeDb([off()], [])))).toBe(true);
+        // Campaigns leave super admins out, so a super admin alone never starts one.
+        ff.invalidateFeatureCache();
+        expect(ff.audienceEmpty(await ff.featureAudience('push_campaigns', fakeDb([off()], ['admin-1']), { superAdmins: false }))).toBe(true);
     });
 
     it('limits consultations to ones whose booker and doctor are both in the audience', () => {
@@ -137,7 +140,7 @@ describe('who background jobs act for', () => {
 
 describe('phone numbers', () => {
     it('accepts the usual ways of writing an Indian mobile number', () => {
-        for (const m of ['9876543210', '+91 98765 43210', '919876543210', '09876543210', '98765-43210']) {
+        for (const m of ['9876543210', '+91 98765 43210', '919876543210', '09876543210', '98765-43210', '0091 98765 43210', '+91 098765 43210']) {
             expect(ff.normaliseMobile(m)).toBe('9876543210');
         }
         expect(ff.normaliseMobile('12345')).toBeNull();

@@ -62,6 +62,20 @@ describe('FeaturesProvider', () => {
         expect(shown()).toBe('true');
     });
 
+    it('a slow answer for the previous account never overwrites the newer one', async () => {
+        let releaseOld!: (v: unknown) => void;
+        m.get.mockReturnValueOnce(new Promise((r) => { releaseOld = r; }));
+        m.auth = { user: { id: 'tester' }, isInitialized: true };
+        const view = await render();
+        m.auth = { user: null, isInitialized: true };
+        m.get.mockResolvedValueOnce({ data: { features: { consult: false, push_campaigns: false } } });
+        await view.rerender();
+        await flush();
+        await act(async () => { releaseOld({ data: { features: { consult: true, push_campaigns: false } } }); });
+        await flush();
+        expect(shown()).toBe('false');
+    });
+
     it('waits for the session check before asking', async () => {
         m.auth = { user: null, isInitialized: false };
         await render();

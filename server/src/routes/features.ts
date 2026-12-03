@@ -6,7 +6,7 @@
  */
 import { Response, Router } from 'express';
 import { z } from 'zod';
-import { authMiddleware, AuthRequest } from '../middleware/auth';
+import { accessTokenFrom, authMiddleware, AuthRequest } from '../middleware/auth';
 import { requireSuperAdmin } from '../middleware/adminAuth';
 import { rateLimiter } from '../middleware/rateLimiter';
 import { viewerFrom } from '../middleware/requireFeature';
@@ -22,11 +22,14 @@ export const featureAdminRoutes = Router();
 // token, the same user lookup every signed-in request makes.
 featureRoutes.get('/', async (req, res: Response) => {
     try {
-        const features = await resolveFeatures(await viewerFrom(req));
+        const viewer = await viewerFrom(req);
+        const features = await resolveFeatures(viewer);
         // Per person: a shared cache must never hand a tester's answer to someone else.
         res.set('Cache-Control', 'private, no-store');
         res.set('Vary', 'Cookie, Authorization');
-        res.json({ features });
+        // A token came but was refused (expired, rotated, revoked): the answer is the logged-out one,
+        // and the web page gate knows to renew the session and ask again instead of showing a 404.
+        res.json({ features, ...(accessTokenFrom(req) && !viewer ? { sessionRejected: true } : {}) });
     } catch (e) {
         console.error('[Features] resolve failed:', e);
         res.status(500).json({ error: 'Internal Server Error' });

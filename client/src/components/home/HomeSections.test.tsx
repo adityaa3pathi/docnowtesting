@@ -115,6 +115,15 @@ describe('dual-pillar hero', () => {
         expect(el.textContent).not.toContain('Consult');
         expect(el.querySelector('a[href^="/consult"]')).toBeNull();
         expect(consult.doctors).not.toHaveBeenCalled();
+        // The search box talks about lab tests only, and offers no doctor link once typed in.
+        const input = $(el, 'hero-search-input') as HTMLInputElement;
+        expect(input.placeholder).toBe('Search lab tests and health packages');
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'fever');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(el.textContent).not.toContain('Browse all doctors');
+        expect(el.querySelector('a[href^="/consult"]')).toBeNull();
     });
 
     it('drops the doctor count from the stats strip while consult is off', async () => {

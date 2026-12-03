@@ -90,11 +90,12 @@ export async function resolveFeatures(viewer?: Viewer, db?: PrismaClient): Promi
  */
 export type FeatureAudience = { all: true } | { all: false; userIds: string[] };
 
-export async function featureAudience(key: FeatureKey, db?: PrismaClient): Promise<FeatureAudience> {
+export async function featureAudience(key: FeatureKey, db?: PrismaClient, opts: { superAdmins?: boolean } = {}): Promise<FeatureAudience> {
     const s = await getSnapshot(db);
     const st = stateOf(s, key);
     if (st.enabled) return { all: true };
-    return { all: false, userIds: [...new Set([...st.testers, ...(s?.superAdmins ?? [])])] };
+    const admins = opts.superAdmins === false ? [] : [...(s?.superAdmins ?? [])];
+    return { all: false, userIds: [...new Set([...st.testers, ...admins])] };
 }
 
 /**
@@ -113,7 +114,7 @@ export async function consultMayMessage(userId: string, db?: PrismaClient): Prom
     return a.all || a.userIds.includes(userId);
 }
 
-/** True when a job has nobody to act for this tick. */
+/** True when a job has nobody to act for this tick (no testers and, where they count, no super admins). */
 export const audienceEmpty = (a: FeatureAudience) => !a.all && a.userIds.length === 0;
 
 /**
@@ -187,7 +188,9 @@ export async function setFlagEnabled(key: FeatureKey, enabled: boolean, actorId:
 
 /** Last 10 digits of an Indian number, as accounts store it. */
 export function normaliseMobile(input: string): string | null {
-    const digits = input.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+    let digits = input.replace(/\D/g, '');
+    // 0091…, +91…, 91…, 0…: strip country/trunk prefixes until 10 digits remain.
+    while (digits.length > 10 && /^(00|91|0)/.test(digits)) digits = digits.replace(/^(00|91|0)/, '');
     return /^\d{10}$/.test(digits) ? digits : null;
 }
 

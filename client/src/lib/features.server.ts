@@ -29,6 +29,11 @@ export async function publicFeatures(): Promise<Features> {
 }
 
 export async function requestFeatures(): Promise<Features> {
+    return (await requestAnswer()).features;
+}
+
+/** The visitor's flags, and whether the API refused the access cookie they sent. */
+async function requestAnswer(): Promise<{ features: Features; sessionRejected: boolean }> {
     const jar = await cookies();
     const access = jar.get('docnow_access')?.value;
     try {
@@ -37,23 +42,27 @@ export async function requestFeatures(): Promise<Features> {
             headers: access ? { cookie: `docnow_access=${access}` } : {},
             signal: AbortSignal.timeout(TIMEOUT_MS),
         });
-        return res.ok ? parseFeatures(await res.json()) : ALL_OFF;
+        if (!res.ok) return { features: ALL_OFF, sessionRejected: false };
+        const body = await res.json();
+        return { features: parseFeatures(body), sessionRejected: body?.sessionRejected === true };
     } catch {
-        return ALL_OFF;
+        return { features: ALL_OFF, sessionRejected: false };
     }
 }
 
 /**
- * 'on' / 'off' for this visitor, or 'refresh' when the answer was off but only because the 15-minute
- * access cookie has lapsed while the 30-day CSRF cookie shows a session: the browser should
- * refresh the session once and ask again (a tester opening a bookmarked page).
+ * 'on' / 'off' for this visitor, or 'refresh' when the answer was off but only because the access
+ * cookie lapsed (15 minutes) or was refused (rotated by another device, revoked) while the 30-day
+ * CSRF cookie shows a session: the browser should renew the session once and ask again.
  */
 export async function serverFeatureAccess(key: FeatureKey): Promise<'on' | 'off' | 'refresh'> {
     // On for everyone (the cached public answer): no per-request call. Off may be on for this visitor.
     if ((await publicFeatures())[key]) return 'on';
-    if ((await requestFeatures())[key]) return 'on';
+    const answer = await requestAnswer();
+    if (answer.features[key]) return 'on';
     const jar = await cookies();
-    return !jar.get('docnow_access') && jar.get('docnow_csrf') ? 'refresh' : 'off';
+    const noUsableAccess = !jar.get('docnow_access') || answer.sessionRejected;
+    return noUsableAccess && jar.get('docnow_csrf') ? 'refresh' : 'off';
 }
 
 /** For server layouts that have nothing to show while refreshing: plain 404 unless on. */

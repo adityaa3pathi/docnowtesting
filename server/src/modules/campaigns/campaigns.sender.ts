@@ -259,7 +259,8 @@ export async function runCampaignSender(deps: Deps = {}) {
     const clock: Clock = deps.now ?? (() => new Date());
     const send = deps.send ?? sendViaExpo;
     // Flag off with no testers: nothing moves. Scheduled campaigns wait; nothing is skipped or sent.
-    const audience = deps.audience ?? (await featureAudience('push_campaigns', db));
+    // Super admins don't count: the sender never sends campaigns to staff accounts anyway.
+    const audience = deps.audience ?? (await featureAudience('push_campaigns', db, { superAdmins: false }));
     if (audienceEmpty(audience)) return result;
     const onlyUsers = audience.all ? null : new Set(audience.userIds);
     const settings = deps.settings ?? (await campaignSettings(db));

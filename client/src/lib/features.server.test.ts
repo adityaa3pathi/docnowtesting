@@ -75,5 +75,10 @@ describe('server-side feature checks', () => {
         // A live access cookie means the server's "off" is final.
         m.cookies.set('docnow_access', 'tok');
         expect(await server.serverFeatureAccess('consult')).toBe('off');
+        // ...unless the API refused it (session rotated or revoked): renew first.
+        fetchMock.mockResolvedValue({ ok: true, json: async () => ({ features: { consult: false }, sessionRejected: true }) });
+        expect(await server.serverFeatureAccess('consult')).toBe('refresh');
+        m.cookies.delete('docnow_csrf');
+        expect(await server.serverFeatureAccess('consult')).toBe('off');
     });
 });

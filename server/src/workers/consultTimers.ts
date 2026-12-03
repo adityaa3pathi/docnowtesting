@@ -21,8 +21,8 @@ const NONE = { sent: 0, failed: 0 };
 /**
  * The consult flag is read on every run, so switching it needs no restart. While it is off the two
  * state steps still run for every consultation (they send nothing, and a payment or refund must
- * never be stranded if consult is switched off after launch), but messages go only to testers:
- * with no testers, none are sent at all.
+ * never be stranded if consult is switched off after launch), but messages go only to testers and
+ * super admins (both booker and doctor must be one); with neither, the message steps don't run.
  */
 export async function runConsultTimers(deps: { db?: PrismaClient } = {}) {
     const db = deps.db ?? prisma;
