@@ -9,12 +9,14 @@
  * Options: --phones a,b,c   test accounts (bookers or doctors), any usual phone format
  *          --consult-testers also every account on the consult flag's tester list
  *          --allow-real-bookers  include bookings a real account made with a test doctor
+ *          --allow-open-orders   remove bookings with an unpaid Razorpay order over 48 h old
  *          --json           print the plan as JSON
  * Reads DATABASE_URL from server/.env, like the API. Take a database backup first.
  */
 import dotenv from 'dotenv';
 dotenv.config();
 
+import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { applyCleanup, CleanupBlocked, planCleanup, type CleanupInput, type CleanupPlan } from './consultTestCleanup';
 
@@ -29,6 +31,7 @@ export function parseArgs(argv: string[]): CleanupInput & { apply: boolean; conf
         mobiles: phones ? phones.split(',').map((p) => p.trim()).filter(Boolean) : [],
         consultTesters: argv.includes('--consult-testers'),
         allowRealBookers: argv.includes('--allow-real-bookers'),
+        allowOpenOrders: argv.includes('--allow-open-orders'),
         apply: argv.includes('--apply'),
         confirm: confirm === undefined ? undefined : Number(confirm),
         json: argv.includes('--json'),
@@ -52,9 +55,21 @@ export function report(plan: CleanupPlan): string {
     }
     if (plan.cardPayments.length) {
         out.push('', 'Card payments captured by Razorpay (refund any net amount from the Razorpay dashboard; this tool moves no money):');
-        for (const p of plan.cardPayments) out.push(`  ${p.razorpayPaymentId}  paid ${rupees(p.amountPaise)}, refunded ${rupees(p.refundedPaise)}, net ${rupees(p.netPaise)}  (${p.consultationId})`);
+        for (const p of plan.cardPayments) out.push(`  ${p.razorpayPaymentId}  paid ${rupees(p.amountPaise)}, refunded ${rupees(p.refundedPaise)}, net ${rupees(p.netPaise)}${p.bookerIsTest ? '' : '  REAL BOOKER'}  (${p.consultationId})`);
+    }
+    if (plan.openOrders.length) {
+        out.push('', 'Unpaid Razorpay orders removed with their booking (a payment on one later has no booking: refund it):');
+        for (const o of plan.openOrders) out.push(`  ${o.razorpayOrderId}  ${rupees(o.amountPaise)}  (${o.consultationId})`);
     }
     if (plan.walletPaise) out.push('', `Paid from test wallets: ${rupees(plan.walletPaise)} (wallet history is kept)`);
+    if (plan.realWallet.length) {
+        out.push('', 'Paid from REAL accounts\' wallets (credit back by hand):');
+        for (const w of plan.realWallet) out.push(`  ${w.bookerMobile}  ${rupees(w.amountPaise)}  (${w.consultationId})`);
+    }
+    if (plan.keptClosedMonth.length) {
+        out.push('', 'Left in place, their month is already closed (add an ADJUSTMENT in Doctor Payouts):');
+        for (const k of plan.keptClosedMonth) out.push(`  ${k.month}  ${k.doctor}  (${k.consultationId})`);
+    }
     if (plan.files.length) out.push('', `Uploaded files left in S3 (delete by key if wanted): ${plan.files.join(', ')}`);
     if (plan.freedSlots) out.push('', `Future slots put back on sale: ${plan.freedSlots}`);
     out.push('', plan.blockers.length ? `BLOCKED:\n- ${plan.blockers.join('\n- ')}` : `OK to apply: --apply --confirm ${plan.consultations.length}`);
@@ -83,6 +98,11 @@ async function main() {
         if (e instanceof CleanupBlocked) {
             console.error(e.message);
             process.exitCode = 2;
+            return;
+        }
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034') {
+            console.error('Live traffic kept changing the same rows; nothing was removed. Run it again (a quiet hour is best).');
+            process.exitCode = 3;
             return;
         }
         throw e;

@@ -1,21 +1,22 @@
 import { randomUUID } from 'crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { describeDb, makeConsultation, makeDoctor, makePatient, makeSlot, makeUser, resetConsultData, testDb } from '../modules/consultations/test/db';
+import { monthStart } from '../modules/consultations/consultations.settlement';
 import { parseArgs, report } from './cleanupTestConsults';
 
 const DAY = 86_400_000;
-const thisMonth = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)); };
+const thisMonth = () => monthStart(new Date());
 
 describe('command line', () => {
     it('reads phones, switches and the confirm count', () => {
         expect(parseArgs(['--phones', '9876543210, +91 91234 56789', '--consult-testers', '--apply', '--confirm', '3'])).toEqual({
-            mobiles: ['9876543210', '+91 91234 56789'], consultTesters: true, allowRealBookers: false, apply: true, confirm: 3, json: false,
+            mobiles: ['9876543210', '+91 91234 56789'], consultTesters: true, allowRealBookers: false, allowOpenOrders: false, apply: true, confirm: 3, json: false,
         });
         expect(parseArgs([]).apply).toBe(false);
     });
 
     it('a blocked plan says so and gives no apply command', () => {
-        const text = report({ testAccounts: [], unknownMobiles: ['6000000000'], consultations: [], counts: { consultations: 0 }, ledger: [], cardPayments: [], walletPaise: 0, files: [], freedSlots: 0, blockers: ['No test accounts given'] });
+        const text = report({ testAccounts: [], unknownMobiles: ['6000000000'], consultations: [], counts: { consultations: 0 }, ledger: [], cardPayments: [], openOrders: [], walletPaise: 0, realWallet: [], keptClosedMonth: [], files: [], freedSlots: 0, blockers: ['No test accounts given'] });
         expect(text).toContain('No account for: 6000000000');
         expect(text).toContain('BLOCKED');
         expect(text).not.toContain('--apply');
@@ -68,7 +69,7 @@ describeDb('test consultation cleanup (real Postgres)', () => {
         const plan = await cleanup.planCleanup(testDb, { mobiles: [`+91 ${w.tester.mobile}`] });
         expect(plan.blockers).toEqual([]);
         expect(plan.consultations.map((c) => c.id)).toEqual([w.testBooking.c.id]);
-        expect(plan.counts).toMatchObject({ consultations: 1, payments: 1, refunds: 1, prescriptions: 1, chatMessages: 1, reviews: 1, promoRedemptions: 1, recordAccessLog: 1, ledgerRows: 1 });
+        expect(plan.counts).toMatchObject({ consultations: 1, payments: 1, refunds: 1, prescriptions: 1, chatMessages: 1, reviews: 1, promoRedemptions: 1, ledgerRows: 1 });
         expect(plan.ledger).toEqual([expect.objectContaining({ doctorId: w.realDoctor.profile.id, rows: 1, amountPaise: 40000 })]);
         expect(plan.cardPayments).toEqual([expect.objectContaining({ consultationId: w.testBooking.c.id, amountPaise: 50000, refundedPaise: 10000, netPaise: 40000 })]);
         expect(await testDb.consultation.count()).toBe(2);
@@ -90,8 +91,9 @@ describeDb('test consultation cleanup (real Postgres)', () => {
             testDb.prescription.count({ where: { consultationId: w.testBooking.c.id } }),
             testDb.consultationMessage.count({ where: { consultationId: w.testBooking.c.id } }),
             testDb.doctorReview.count({ where: { consultationId: w.testBooking.c.id } }),
-            testDb.healthRecordAccess.count({ where: { consultationId: w.testBooking.c.id } }),
         ]) expect(await n).toBe(0);
+        // The record-access audit trail is kept.
+        expect(await testDb.healthRecordAccess.count({ where: { consultationId: w.testBooking.c.id } })).toBe(1);
         expect((await testDb.promoCode.findUniqueOrThrow({ where: { id: w.promo.id } })).redeemedCount).toBe(0);
         // The real booking keeps its payment, prescription and messages.
         expect(await testDb.consultationPayment.count({ where: { consultationId: w.realBooking.c.id } })).toBe(1);
@@ -117,6 +119,12 @@ describeDb('test consultation cleanup (real Postgres)', () => {
         const allowed = await cleanup.planCleanup(testDb, { mobiles: [w.testDoctor.user.mobile], allowRealBookers: true });
         expect(allowed.blockers).toEqual([]);
         expect(allowed.consultations.map((c) => c.id)).toEqual([rb.c.id]);
+        // Its card payment is marked as a real booker's, and wallet money is listed for a refund.
+        expect(allowed.cardPayments).toEqual([expect.objectContaining({ consultationId: rb.c.id, bookerIsTest: false })]);
+        await testDb.consultationPayment.create({ data: { consultationId: rb.c.id, source: 'WALLET', amountPaise: 30000, status: 'CAPTURED' } });
+        const withWallet = await cleanup.planCleanup(testDb, { mobiles: [w.testDoctor.user.mobile], allowRealBookers: true });
+        expect(withWallet.walletPaise).toBe(0);
+        expect(withWallet.realWallet).toEqual([{ consultationId: rb.c.id, bookerMobile: w.real.mobile, amountPaise: 30000 }]);
     });
 
     it('refuses: a booking not finished, a refund in progress, or a fresh unpaid Razorpay order', async () => {
@@ -134,13 +142,20 @@ describeDb('test consultation cleanup (real Postgres)', () => {
         await testDb.consultation.update({ where: { id: live.c.id }, data: { status: 'EXPIRED' } });
         await testDb.consultationPayment.create({ data: { consultationId: live.c.id, source: 'RAZORPAY', razorpayOrderId: 'order_open', amountPaise: 50000 } });
         plan = await cleanup.planCleanup(testDb, { mobiles: [w.tester.mobile] });
-        expect(plan.blockers.join()).toContain('Razorpay order could still be paid');
-        plan = await cleanup.planCleanup(testDb, { mobiles: [w.tester.mobile], now: new Date(Date.now() + 3 * DAY) });
+        expect(plan.blockers.join()).toContain('Razorpay order order_open could still be paid');
+        // Older: still blocked, unless allowed; then listed to watch for.
+        const later = new Date(Date.now() + 3 * DAY);
+        plan = await cleanup.planCleanup(testDb, { mobiles: [w.tester.mobile], now: later });
+        expect(plan.blockers).toEqual([expect.stringContaining('Unpaid Razorpay order order_open')]);
+        expect(plan.blockers[0]).toContain('--allow-open-orders');
+        plan = await cleanup.planCleanup(testDb, { mobiles: [w.tester.mobile], now: later, allowOpenOrders: true });
         expect(plan.blockers).toEqual([]);
+        expect(plan.openOrders).toEqual([{ consultationId: live.c.id, razorpayOrderId: 'order_open', amountPaise: 50000 }]);
     });
 
-    it('refuses when a month holding test rows is already closed for that doctor', async () => {
+    it('leaves a booking whose ledger month is already closed in place, lists it, and still cleans the rest', async () => {
         const w = await world();
+        const other = await finished(w.tester.id, w.testDoctor);
         await testDb.doctorSettlement.create({
             data: {
                 doctorId: w.realDoctor.profile.id, periodStart: thisMonth(), periodEnd: new Date(thisMonth().getTime() + 31 * DAY), contractSnapshot: {},
@@ -148,15 +163,25 @@ describeDb('test consultation cleanup (real Postgres)', () => {
             },
         });
         const plan = await cleanup.planCleanup(testDb, { mobiles: [w.tester.mobile] });
-        expect(plan.blockers.join()).toMatch(/is already CLOSED/);
-        await expect(cleanup.applyCleanup(testDb, { mobiles: [w.tester.mobile], confirm: 1 })).rejects.toThrow(/Cleanup blocked/);
-        expect(await testDb.consultation.count()).toBe(2);
+        expect(plan.blockers).toEqual([]);
+        expect(plan.keptClosedMonth).toEqual([{ consultationId: w.testBooking.c.id, doctor: w.realDoctor.profile.displayName, month: new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 7) }]);
+        expect(plan.consultations.map((c) => c.id)).toEqual([other.c.id]);
+        await cleanup.applyCleanup(testDb, { mobiles: [w.tester.mobile], confirm: 1 });
+        expect((await testDb.consultation.findMany({ select: { id: true } })).map((c) => c.id).sort()).toEqual([w.testBooking.c.id, w.realBooking.c.id].sort());
+        expect(await testDb.doctorLedgerEntry.count({ where: { consultationId: w.testBooking.c.id } })).toBe(1);
     });
 
     it('nothing given, or a number with no account: blocked, with the number named', async () => {
         const plan = await cleanup.planCleanup(testDb, { mobiles: ['6000000000', 'abc'] });
         expect(plan.unknownMobiles).toEqual(['6000000000']);
-        expect(plan.blockers).toEqual(expect.arrayContaining(['Not a mobile number: "abc"', expect.stringContaining('No test accounts given')]));
+        expect(plan.blockers).toEqual(expect.arrayContaining(['Not a mobile number: "abc"', 'No account for 6000000000: check the numbers', expect.stringContaining('No test accounts given')]));
+    });
+
+    it('a mistyped number blocks the run even when other numbers are fine', async () => {
+        const w = await world();
+        const plan = await cleanup.planCleanup(testDb, { mobiles: [w.tester.mobile, '6000000000'] });
+        expect(plan.blockers).toEqual(['No account for 6000000000: check the numbers']);
+        await expect(cleanup.applyCleanup(testDb, { mobiles: [w.tester.mobile, '6000000000'], confirm: 1 })).rejects.toThrow(/Cleanup blocked/);
     });
 
     it('puts a future slot a removed test booking held back on sale', async () => {
