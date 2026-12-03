@@ -8,6 +8,7 @@
  * with external APIs (Healthians), and automatically triggers refunds if the partner API fails.
  */
 
+import { kickMarketingFacts } from '../modules/campaigns/campaigns.facts';
 import { PaymentStatus } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { getBookingStrategy } from './bookingStrategyRegistry';
@@ -124,6 +125,8 @@ export async function finalizeBooking(bookingId: string) {
         sendBookingConfirmationViaWhatsApp(bookingId).catch((err) =>
             logAlert('booking_confirmation_notification_failed', { error: err, bookingId })
         );
+        // P14: campaigns skip people who just paid; refresh their facts now, not in 15 minutes (never throws).
+        kickMarketingFacts(booking.userId);
 
         return { status: 'success', partnerBookingId };
     } catch (error: any) {
