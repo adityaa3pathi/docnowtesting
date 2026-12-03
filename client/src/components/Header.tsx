@@ -154,7 +154,8 @@ export function Header() {
     // Close mobile menu on resize
     useEffect(() => {
         const handleResize = () => {
-            if (window.innerWidth >= 768) setIsMobileMenuOpen(false);
+            // The desktop header starts at Tailwind's xl (1280 px); below it the menu is in use.
+            if (window.innerWidth >= 1280) setIsMobileMenuOpen(false);
         };
         window.addEventListener('resize', handleResize);
         return () => window.removeEventListener('resize', handleResize);
@@ -234,7 +235,7 @@ export function Header() {
 
                     {/* Desktop Global Search — hidden on pages with their own search */}
                     {!hideSearch && (
-                        <div className="hidden xl:flex flex-1 min-w-[300px] max-w-2xl ml-4 mr-1 relative">
+                        <div className="hidden xl:flex flex-1 min-w-[160px] max-w-2xl ml-4 mr-1 relative">
                             <GlobalSearch />
                         </div>
                     )}
@@ -440,7 +441,7 @@ export function Header() {
                         ) : (
                             <button
                                 onClick={() => openAuthDialog()}
-                                className="border border-primary text-primary font-semibold text-sm px-4 py-2 rounded-[7px] hover:bg-primary/5 transition-all flex items-center gap-2 whitespace-nowrap"
+                                className="border border-primary text-primary font-semibold text-sm px-4 py-2 rounded-[7px] hover:bg-primary/5 transition-all flex items-center gap-2 whitespace-nowrap flex-shrink-0"
                             >
                                 <User className="h-4 w-4" />
                                 Sign In
