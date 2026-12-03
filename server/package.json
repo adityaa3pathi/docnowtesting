@@ -13,7 +13,8 @@
     "seed:doctors": "ts-node prisma/seed-doctors.ts",
     "start": "node dist/index.js",
     "test:legacy": "echo \"Error: no test specified\" && exit 1",
-    "test:db": "node tools/test-db.mjs"
+    "test:db": "node tools/test-db.mjs",
+    "cleanup:test-consults": "node dist/tools/cleanupTestConsults.js"
   },
   "keywords": [],
   "author": "",
