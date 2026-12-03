@@ -107,3 +107,12 @@ describe('format', () => {
         expect(openRate({ queued: 0, sent: 0, delivered: 0, opened: 0, failed: 0, skipped: 0, skipReasons: {} })).toBe('—');
     });
 });
+
+describe('review fixes', () => {
+    it('refuses fractions where the server wants whole numbers', () => {
+        expect(audienceProblem({ walletMinRupees: 0.4 }, 'PROMOTIONAL')).toMatch(/whole number of rupees/);
+        expect(audienceProblem({ app: { openedWithinDays: 2.5 } }, 'PROMOTIONAL')).toMatch(/whole numbers/);
+        expect(audienceProblem({ lifecycle: { stage: 'NEW', newWithinDays: 30.5 } }, 'PROMOTIONAL')).toMatch(/whole numbers/);
+        expect(audienceProblem({ walletMinRupees: 100 }, 'PROMOTIONAL')).toBeNull();
+    });
+});

@@ -25,12 +25,12 @@ export function LinkPicker({ value, onChange, fixed, disabled }: {
     const [picked, setPicked] = useState<string | undefined>();
 
     useEffect(() => {
-        if (mode === 'fixed' || query.trim().length < 2) { setResults([]); return; }
+        if (mode === 'fixed' || query.trim().length < 2) { setResults([]); setSearching(false); return; }
         let live = true;
         const t = setTimeout(async () => {
             setSearching(true);
             try {
-                const items = await campaigns.searchCatalog(query.trim(), mode === 'packages' ? 'PACKAGE' : undefined);
+                const items = await campaigns.searchCatalog(query.trim(), mode);
                 // A package must use a package link and the other way round (the server checks too).
                 if (live) setResults(items.filter((i) => (mode === 'packages') === (i.type === 'PACKAGE')));
             } catch {
@@ -39,7 +39,7 @@ export function LinkPicker({ value, onChange, fixed, disabled }: {
                 if (live) setSearching(false);
             }
         }, 300);
-        return () => { live = false; clearTimeout(t); };
+        return () => { live = false; clearTimeout(t); setSearching(false); };
     }, [query, mode]);
 
     const selectValue = mode === 'fixed' ? (value in fixed ? value : 'home') : `@${mode}`;

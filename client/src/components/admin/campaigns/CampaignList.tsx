@@ -1,6 +1,6 @@
 'use client';
 /** P14 S2 campaign list: name, kind, status, when, sent / delivered / opened / open rate, Cancel. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { ChevronRight } from 'lucide-react';
@@ -32,17 +32,22 @@ export function CampaignList() {
     const [error, setError] = useState<string | null>(null);
     const [cancelling, setCancelling] = useState<string | null>(null);
 
+    const seq = useRef(0);
     const load = useCallback(async (cursor?: string) => {
+        // Only the latest request counts: a slow answer for another tab is dropped.
+        const mine = ++seq.current;
         setLoading(true);
         setError(null);
+        if (!cursor) { setRows([]); setNext(null); }
         try {
             const r = await campaigns.list({ ...(filter !== 'ALL' ? { status: filter } : {}), ...(cursor ? { cursor } : {}) });
+            if (mine !== seq.current) return;
             setRows((x) => (cursor ? [...x, ...r.campaigns] : r.campaigns));
             setNext(r.nextCursor);
         } catch (e) {
-            setError(errorMessage(e));
+            if (mine === seq.current) setError(errorMessage(e));
         } finally {
-            setLoading(false);
+            if (mine === seq.current) setLoading(false);
         }
     }, [filter]);
 

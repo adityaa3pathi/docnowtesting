@@ -71,7 +71,7 @@ export function cleanAudience(a: Audience, kind: CampaignKind): Audience {
         service: nonEmpty(a.service),
         checkupDue: a.checkupDue || undefined,
         abandonedCart: a.abandonedCart || undefined,
-        walletMinRupees: a.walletMinRupees && a.walletMinRupees > 0 ? Math.round(a.walletMinRupees) : undefined,
+        walletMinRupees: a.walletMinRupees || undefined,
         promo: compact({ used: a.promo?.used, notUsedCodeIds: nonEmpty(a.promo?.notUsedCodeIds) }),
         referral: a.referral,
         family: a.family,
@@ -100,6 +100,9 @@ export function audienceProblem(a: Audience, kind: CampaignKind): string | null 
     if (l?.stage === 'NEW' && l.newAfterDays !== undefined && l.newWithinDays !== undefined && l.newAfterDays >= l.newWithinDays) {
         return '"Signed up at least" must be fewer days than "within"';
     }
+    const whole = (v: number | undefined, min: number) => v === undefined || (Number.isInteger(v) && v >= min);
+    if (!whole(a.walletMinRupees, 1)) return 'Wallet balance must be a whole number of rupees, at least ₹1';
+    if (!whole(l?.newWithinDays, 1) || !whole(l?.newAfterDays, 0) || !whole(a.app?.openedWithinDays, 1)) return 'Days must be whole numbers';
     if (a.pincodes && badPincodes(a.pincodes).length) return `Not a pincode: ${badPincodes(a.pincodes).slice(0, 3).join(', ')}`;
     if (a.pincodes && a.pincodes.length > 500) return 'At most 500 pincodes';
     if (a.mobiles && badMobiles(a.mobiles).length) return `Not a mobile number: ${badMobiles(a.mobiles).slice(0, 3).join(', ')}`;

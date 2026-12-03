@@ -64,6 +64,20 @@ function Check({ id, label, checked, onChange, disabled }: { id: string; label: 
 
 const num = (v: string) => (v === '' ? undefined : Number(v));
 
+/**
+ * The first `n` choices plus every selected one, so a value picked earlier (a saved audience, a
+ * copy) stays visible and is never dropped when another chip in the group is toggled.
+ */
+export function withSelected<T>(all: T[], selected: string[] | undefined, n: number, id: (x: T) => string, label: (x: T) => string) {
+    const shown = all.slice(0, n);
+    const ids = new Set(shown.map(id));
+    const extra = (selected ?? []).filter((v) => !ids.has(v)).map((v) => {
+        const known = all.find((x) => id(x) === v);
+        return known ? { id: v, label: label(known) } : { id: v, label: `${v} (no longer listed)` };
+    });
+    return [...shown.map((x) => ({ id: id(x), label: label(x) })), ...extra];
+}
+
 /** A pasted list (pincodes, mobiles) that keeps what was typed while parsing it into the audience. */
 function ListBox({ id, value, onChange, placeholder, disabled, label }: { id: string; value: string[] | undefined; onChange: (v: string[] | undefined) => void; placeholder: string; disabled?: boolean; label: string }) {
     const [text, setText] = useState((value ?? []).join(', '));
@@ -222,12 +236,12 @@ export function AudienceBuilder({ value, onChange, kind, options, disabled }: {
                         <option value="NEVER">Never referred anyone</option>
                     </select>
                 </div>
-                {options.promos.length > 0 && (
+                {(options.promos.length > 0 || !!a.promo?.notUsedCodeIds?.length) && (
                     <div>
                         <p className="mb-1 text-xs text-ink-muted">Leave out people who already used:</p>
                         <Chips label="Has not used promo code" value={a.promo?.notUsedCodeIds} disabled={disabled}
                             onChange={(v) => set({ promo: { ...a.promo, notUsedCodeIds: v?.slice(0, 20) } })}
-                            options={options.promos.slice(0, 40).map((p) => ({ id: p.id, label: p.isActive ? p.code : `${p.code} (off)` }))} />
+                            options={withSelected(options.promos, a.promo?.notUsedCodeIds, 40, (p) => p.id, (p) => (p.isActive ? p.code : `${p.code} (off)`))} />
                     </div>
                 )}
             </Group>
@@ -249,9 +263,9 @@ export function AudienceBuilder({ value, onChange, kind, options, disabled }: {
             )}
 
             <Group title="Where" hint="From the pincode of the latest paid booking, else the saved address.">
-                {options.cities.length > 0 ? (
+                {options.cities.length > 0 || a.cities?.length ? (
                     <Chips label="City" value={a.cities} disabled={disabled} onChange={(v) => set({ cities: v })}
-                        options={options.cities.slice(0, 30).map((c) => ({ id: c.city, label: `${c.city} (${c.people.toLocaleString('en-IN')})` }))} />
+                        options={withSelected(options.cities, a.cities, 30, (c) => c.city, (c) => `${c.city} (${c.people.toLocaleString('en-IN')})`)} />
                 ) : (
                     <p className="text-xs text-ink-muted">No cities yet: they fill in as pincodes are looked up.</p>
                 )}
@@ -264,9 +278,9 @@ export function AudienceBuilder({ value, onChange, kind, options, disabled }: {
                     <Check id="aud-src-manager" label="Offline / manager order" checked={!!a.source?.manager} disabled={disabled} onChange={(v) => set({ source: { ...a.source, manager: v || undefined } })} />
                     <Check id="aud-src-referral" label="Referral sign-up" checked={!!a.source?.referral} disabled={disabled} onChange={(v) => set({ source: { ...a.source, referral: v || undefined } })} />
                 </div>
-                {options.camps.length > 0 && (
+                {(options.camps.length > 0 || !!a.source?.campIds?.length) && (
                     <Chips label="Named camp" value={a.source?.campIds} disabled={disabled} onChange={(v) => set({ source: { ...a.source, campIds: v?.slice(0, 20) } })}
-                        options={options.camps.slice(0, 30).map((c) => ({ id: c.id, label: `${c.name}, ${c.city}` }))} />
+                        options={withSelected(options.camps, a.source?.campIds, 30, (c) => c.id, (c) => `${c.name}, ${c.city}`)} />
                 )}
             </Group>
 

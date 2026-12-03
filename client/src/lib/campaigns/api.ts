@@ -29,10 +29,17 @@ export const campaigns = {
     saveAudience: (name: string, filters: Audience) => api.post<SavedAudience>(`${base}/audiences`, { name, filters }).then((r) => r.data),
     deleteAudience: (id: string) => api.delete(`${base}/audiences/${id}`).then(() => undefined),
 
-    /** Tests and packages on sale, for the link picker (the admin catalog list). */
-    searchCatalog: (search: string, type?: 'PACKAGE') =>
-        api.get<{ items: CatalogPick[] }>('/admin/catalog', { params: { search, enabled: 'true', limit: 8, ...(type ? { type } : {}) } })
-            .then((r) => r.data.items.map((i) => ({ partnerCode: i.partnerCode, name: i.name, type: i.type }))),
+    /**
+     * Items on sale for the link picker (the admin catalog list). Packages, or tests and profiles:
+     * each type is asked for separately, so packages can't crowd tests out of the first page.
+     */
+    searchCatalog: async (search: string, kind: 'tests' | 'packages'): Promise<CatalogPick[]> => {
+        const types = kind === 'packages' ? ['PACKAGE'] : ['TEST', 'PROFILE'];
+        const pages = await Promise.all(types.map((type) =>
+            api.get<{ items: CatalogPick[] }>('/admin/catalog', { params: { search, type, enabled: 'true', limit: 8 } }).then((r) => r.data.items)));
+        return pages.flat().map((i) => ({ partnerCode: i.partnerCode, name: i.name, type: i.type }))
+            .sort((a, b) => a.name.localeCompare(b.name)).slice(0, 8);
+    },
 };
 
 /** The server's new count when a schedule is refused because the audience changed (409). */

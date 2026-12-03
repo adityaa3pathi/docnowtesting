@@ -75,6 +75,8 @@ export function CampaignComposer({ initial, options, onScheduled }: { initial?: 
         setForm((f) => ({ ...f, [k]: v }));
         setDirty(true);
         setErrors((e) => ({ ...e, [k]: undefined, form: undefined }));
+        // The checklist vouches for the text being sent: new text, tick it again.
+        if (k === 'title' || k === 'body' || k === 'link') setChecked([false, false, false]);
     };
 
     // Switching to an offer: doctors can't get offers. Switching to an update: the checklist changes.
@@ -94,7 +96,14 @@ export function CampaignComposer({ initial, options, onScheduled }: { initial?: 
     const seq = useRef(0);
     const audienceKey = JSON.stringify(audience);
     useEffect(() => {
-        if (problem) { setCount(null); setCountError(problem); return; }
+        if (problem) {
+            // Drop any count still on its way for the earlier, valid filters.
+            seq.current++;
+            setCount(null);
+            setCountError(problem);
+            setCounting(false);
+            return;
+        }
         const mine = ++seq.current;
         setCounting(true);
         const t = setTimeout(async () => {
