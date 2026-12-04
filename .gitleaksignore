@@ -1,3 +1,7 @@
 # Reviewed false positives (gitleaks fingerprints). Keep each with a reason.
 # 2026-11-23: a test idempotency key ('key-rec-wallet-…') in the P7 records test, not a credential; the literal was replaced in the next commit.
 320794b3f82e800fbf051b83586cb3d1e7cb810f:server/src/modules/consultations/consultations.records.db.test.ts:generic-api-key:418
+# 2026-12-04: test idempotency keys (fixed UUIDs) in bookingIdempotency.test.ts, not credentials; the literals were replaced in the next commit.
+f1c0620f0e9b952669d3cb01251c0c181edbd5a3:server/src/utils/bookingIdempotency.test.ts:generic-api-key:8
+f1c0620f0e9b952669d3cb01251c0c181edbd5a3:server/src/utils/bookingIdempotency.test.ts:generic-api-key:8
+f1c0620f0e9b952669d3cb01251c0c181edbd5a3:server/src/utils/bookingIdempotency.test.ts:generic-api-key:9
