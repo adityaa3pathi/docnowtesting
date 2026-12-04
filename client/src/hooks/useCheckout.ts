@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react';
+import * as Sentry from '@sentry/nextjs';
 import type { CheckoutPaymentMethod } from '@/components/cart/PaymentMethodPicker';
 import api from '@/lib/api';
+import { checkoutErrorCode, sendWithCheckoutKey, type OrderContents } from '@/lib/checkout/attempt';
+import { cartScope, forgetCheckoutKeys, keyForCheckout } from '@/lib/checkout/browser';
 import toast from 'react-hot-toast';
 import { useRouter } from 'next/navigation';
 import { SlotItem, AppliedPromo, Address } from '@/types/cart';
@@ -85,7 +88,28 @@ export function useCheckout({
             return;
         }
 
+        const scope = cartScope(cartId);
+        const forgetKeys = () => forgetCheckoutKeys(scope);
         let modalOpen = false;
+        /**
+         * Where a paid booking goes, from verify's answer or a replay's status (the server uses the
+         * same words for both). Settled (confirmed, or refunded after the lab failed it): the next
+         * checkout of this cart is a new order, so its keys go. Pending keeps them, so a retry gets
+         * this booking back instead of a second payment.
+         */
+        const settlePaid = async (bookingId: string, outcome: string | undefined) => {
+            const confirmed = outcome === 'confirmed' || outcome === 'already_confirmed';
+            const refunded = outcome === 'refunded_due_to_partner_error';
+            if (confirmed || refunded) forgetKeys();
+            if (confirmed) {
+                toast.success('Order placed successfully!');
+            } else if (refunded) {
+                toast.error('We could not book this test with the lab, so your payment is being refunded.', { duration: 8000 });
+            }
+            await refreshCart();
+            // Anything else: payment received, the booking is still being confirmed.
+            router.push(confirmed || refunded ? `/thank-you?bookingId=${bookingId}` : `/thank-you?bookingId=${bookingId}&status=pending`);
+        };
         try {
             busy.current = true;
             setCreatingOrder(true);
@@ -121,28 +145,57 @@ export function useCheckout({
             }
             // ────────────────────────────────────────────────────────────────
 
-            const initRes = await api.post('/payments/initiate', {
-                slot_id: slotId,
-                slotLabel: selectedTime,
-                slotDate: slot.slot_date || selectedDate,
+            // One key per order: a second click, or a retry after a reload mid-payment, gets the
+            // same booking back. A changed order (slot, date, address, promo, wallet, billed
+            // person, payment method, items) gets a new key.
+            // SlotItem types extra fields as unknown; the partner sends the date as a string.
+            const slotDate = (slot.slot_date as string | undefined) || selectedDate;
+            const order: OrderContents = {
+                items: cartItems.map((i) => ({ testCode: i.testCode, patientId: i.patientId ?? null })),
+                slotId,
+                slotDate,
                 addressId: selectedAddressId,
                 promoCode: appliedPromo?.code,
                 useWallet,
-                billingPatientId: billingPatientId !== 'self' ? billingPatientId : undefined,
-                paymentMethod
-            });
+                billingPatientId,
+                paymentMethod,
+            };
+            const initRes = await sendWithCheckoutKey(
+                () => keyForCheckout(scope, order),
+                forgetKeys,
+                (key) => api.post('/payments/initiate', {
+                    slot_id: slotId,
+                    slotLabel: selectedTime,
+                    slotDate,
+                    addressId: selectedAddressId,
+                    promoCode: appliedPromo?.code,
+                    useWallet,
+                    billingPatientId: billingPatientId !== 'self' ? billingPatientId : undefined,
+                    paymentMethod
+                }, { headers: { 'x-idempotency-key': key } }),
+            );
 
             const { bookingId, razorpayOrderId, amount, keyId, status } = initRes.data;
 
             // Pay at sample collection: no payment screen, the order is placed now.
             if (initRes.data.paymentMethod === 'PAY_ON_COLLECTION') {
+                forgetKeys();
                 toast.success(`Order placed. Pay ₹${amount} to the sample collector at your visit.`, { duration: 6000 });
                 await refreshCart();
                 router.push(`/thank-you?bookingId=${bookingId}`);
                 return;
             }
 
+            // This key's booking is already paid (or needs no payment): a retry after verify failed
+            // or stayed pending, or a reload between paying and verify. Its reply has no Razorpay
+            // order; opening checkout again would ask for the money twice. Treat it as verify's answer.
+            if (initRes.data.idempotent && status) {
+                await settlePaid(bookingId, status);
+                return;
+            }
+
             if (status === 'confirmed' || amount === 0) {
+                forgetKeys();
                 toast.success('Order placed successfully!');
                 await refreshCart();
                 router.push(`/thank-you?bookingId=${bookingId}`);
@@ -166,20 +219,7 @@ export function useCheckout({
                             razorpay_signature: response.razorpay_signature
                         });
 
-                        const verified = verifyRes.data.status;
-                        if (verified === 'confirmed' || verified === 'already_confirmed') {
-                            toast.success('Order placed successfully!');
-                            await refreshCart();
-                            router.push(`/thank-you?bookingId=${bookingId}`);
-                        } else if (verified === 'refunded_due_to_partner_error') {
-                            toast.error('We could not book this test with the lab, so your payment is being refunded.', { duration: 8000 });
-                            await refreshCart();
-                            router.push(`/thank-you?bookingId=${bookingId}`);
-                        } else {
-                            // Payment received but the booking is still being confirmed.
-                            await refreshCart();
-                            router.push(`/thank-you?bookingId=${bookingId}&status=pending`);
-                        }
+                        await settlePaid(bookingId, verifyRes.data.status);
                     } catch (verifyError: any) {
                         // A failed verify says nothing about the payment; the next page reads the real outcome.
                         console.error('Payment verification error:', verifyError);
@@ -210,11 +250,26 @@ export function useCheckout({
 
         } catch (error: any) {
             console.error('Checkout Error:', error);
-            if (error.response?.data?.code === 'PROFILE_INCOMPLETE') {
+            const code = checkoutErrorCode(error);
+            if (code === 'PROFILE_INCOMPLETE') {
                 setMissingProfileFields(error.response.data.missingFields);
                 setProfileDialogOpen(true);
                 return;
             }
+            if (code === 'INVALID_IDEMPOTENCY_KEY') {
+                // We made a key the server refuses: our bug. Drop it so the next try makes a new one.
+                Sentry.captureException(error);
+                forgetKeys();
+                toast.error('Failed to initiate payment. Please try again.');
+                return;
+            }
+            if (code === 'IDEMPOTENCY_IN_PROGRESS') {
+                // The first request is still creating its order: keep the key, so the next try
+                // gets that booking instead of making a second one.
+                toast.error(error.response?.data?.error || 'Your booking is still being set up. Please try again in a moment.');
+                return;
+            }
+            // ENDED and REUSED were retried once with a fresh key already; a second refusal lands here.
             toast.error(error.response?.data?.error || 'Failed to initiate payment. Please try again.');
         } finally {
             if (!modalOpen) done();
