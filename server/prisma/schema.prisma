@@ -260,7 +260,9 @@ model Booking {
   addressId         String?
   billingName       String? // Optional billing name for invoice
   billingGender     String? // Gender of billing person (for Healthians)
-  idempotencyKey    String?       @unique // Prevent double-initiate
+  // Prevent double-initiate. Unique per user (below); requestHash is what the key was first used for.
+  idempotencyKey    String?
+  requestHash       String?
   address           Address?      @relation(fields: [addressId], references: [id])
 
   // Camp support
@@ -305,6 +307,7 @@ model Booking {
   @@index([paymentStatus, updatedAt]) // Reconciler queries
   @@index([userId, paymentStatus]) // Active booking check
   @@index([partnerStatus]) // Webhook/reconciler/debug queries
+  @@unique([userId, idempotencyKey])
 }
 
 model BookingItem {

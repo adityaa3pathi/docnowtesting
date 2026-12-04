@@ -12,6 +12,49 @@ import { finalizeBooking } from '../../services/bookingFinalization';
 import { logAlert, logBusinessEvent, logger } from '../../utils/logger';
 import { getCollectionFee } from '../../utils/collectionFee';
 import { collectAmount, COD_PAYMENT_PREFIX, PAY_ON_COLLECTION, payOnCollectionEnabled } from '../../services/payOnCollection';
+import { findReplay, isDuplicateKeyError, readIdempotencyKey, replayStatus, requestHash, type ItemRef } from '../../utils/bookingIdempotency';
+import type { Booking } from '@prisma/client';
+
+/** The reply for a booking this key already made: the same shape the first request got. */
+function replayReply(existing: Booking) {
+    const status = replayStatus(existing.paymentStatus);
+    // A retried pay-on-collection checkout must not open Razorpay for an order with no Razorpay order.
+    if (existing.paymentMethod === PAY_ON_COLLECTION) {
+        return {
+            bookingId: existing.id,
+            paymentMethod: PAY_ON_COLLECTION,
+            status: status ?? 'payment_received_booking_pending',
+            amount: existing.finalAmount,
+            idempotent: true,
+        };
+    }
+    if (existing.finalAmount === 0) {
+        return {
+            bookingId: existing.id,
+            status: status ?? 'payment_received_booking_pending',
+            amount: 0,
+            idempotent: true,
+        };
+    }
+    // Paid (or past payment): say how it stands, with no Razorpay order, so no client pays it twice.
+    if (status) {
+        return {
+            bookingId: existing.id,
+            status,
+            amount: existing.finalAmount * 100,
+            currency: 'INR',
+            idempotent: true,
+        };
+    }
+    return {
+        bookingId: existing.id,
+        razorpayOrderId: existing.razorpayOrderId,
+        amount: existing.finalAmount * 100,
+        currency: 'INR',
+        keyId: process.env.RAZORPAY_KEY_ID,
+        idempotent: true,
+    };
+}
 
 /**
  * POST /api/payments/initiate
@@ -20,7 +63,9 @@ import { collectAmount, COD_PAYMENT_PREFIX, PAY_ON_COLLECTION, payOnCollectionEn
 export const initiatePayment = async (req: AuthRequest, res: Response) => {
     const { slot_id, slotLabel, slotDate: clientSlotDate, addressId, promoCode: rawPromoCode, useWallet, billingPatientId, paymentMethod: rawMethod } = req.body;
     const payOnCollection = rawMethod === PAY_ON_COLLECTION;
-    const idempotencyKey = (req.headers['x-idempotency-key'] as string) || req.body.idempotencyKey;
+    const keyRead = readIdempotencyKey(req.headers, req.body);
+    if (!keyRead.ok) return res.status(keyRead.status).json(keyRead.body);
+    const idempotencyKey = keyRead.key;
     const userId = req.userId!;
 
     // Normalize promo code
@@ -37,35 +82,37 @@ export const initiatePayment = async (req: AuthRequest, res: Response) => {
     }
 
     try {
-        // 0. Idempotency: Return existing booking if key matches
-        if (idempotencyKey) {
-            const existing = await prisma.booking.findUnique({
-                where: { idempotencyKey }
-            });
-            if (existing && ['INITIATED', 'AUTHORIZED', 'CONFIRMED', 'PAID', 'PROCESSING'].includes(existing.paymentStatus)) {
-                logBusinessEvent('payment_initiate_idempotent_hit', {
-                    bookingId: existing.id,
-                    paymentStatus: existing.paymentStatus,
-                }, 'debug');
-                // A retried pay-on-collection checkout must not open Razorpay for an order with no Razorpay order.
-                if (existing.paymentMethod === PAY_ON_COLLECTION) {
-                    return res.json({
-                        bookingId: existing.id,
-                        paymentMethod: PAY_ON_COLLECTION,
-                        status: existing.paymentStatus === 'CONFIRMED' ? 'confirmed' : 'payment_received_booking_pending',
-                        amount: existing.finalAmount,
-                        idempotent: true,
-                    });
-                }
-                return res.json({
-                    bookingId: existing.id,
-                    razorpayOrderId: existing.razorpayOrderId,
-                    amount: existing.finalAmount * 100,
-                    currency: 'INR',
-                    keyId: process.env.RAZORPAY_KEY_ID,
-                    idempotent: true
-                });
+        // 0. Idempotency: the same key and the same order get the booking already made.
+        // What the order is: these fields, and the cart (checked against an unpaid booking's items).
+        const hash = requestHash({
+            slotId: slot_id,
+            slotDate: clientSlotDate ?? null,
+            addressId,
+            promoCode: promoCode ?? null,
+            useWallet: Boolean(useWallet),
+            billingPatientId: billingPatientId || null,
+            paymentMethod: payOnCollection ? PAY_ON_COLLECTION : 'ONLINE',
+        });
+        // Cart items with no person are the account holder's, as the booking records them.
+        const cartItems = async (): Promise<ItemRef[]> => {
+            const [cart, self] = await Promise.all([
+                prisma.cart.findUnique({ where: { userId }, include: { items: { select: { testCode: true, patientId: true } } } }),
+                prisma.patient.findFirst({ where: { userId, relation: 'Self' }, orderBy: { id: 'asc' }, select: { id: true } }),
+            ]);
+            return (cart?.items ?? []).map((i) => ({ testCode: i.testCode, patientId: i.patientId ?? self?.id ?? null }));
+        };
+        const replayOrConflict = async () => {
+            const found = await findReplay(prisma, userId, idempotencyKey!, hash, cartItems);
+            if (found.kind === 'conflict') return res.status(found.status).json(found.body);
+            if (found.kind === 'replay') {
+                logBusinessEvent('payment_initiate_idempotent_hit', { bookingId: found.booking.id, paymentStatus: found.booking.paymentStatus }, 'debug');
+                return res.json(replayReply(found.booking));
             }
+            return null;
+        };
+        if (idempotencyKey) {
+            const answered = await replayOrConflict();
+            if (answered) return answered;
         }
 
         // 1. Fetch Prerequisites (User, Address)
@@ -86,7 +133,10 @@ export const initiatePayment = async (req: AuthRequest, res: Response) => {
         }
 
         // 2. Core Calculation & Transaction (NO network calls inside tx)
-        const { booking, finalAmount, collectAtHome } = await prisma.$transaction(async (tx) => {
+        // A request with this key that raced ours and won makes this transaction fail on the
+        // (userId, idempotencyKey) index; it rolled back whole (promo and wallet included).
+        let raced: unknown = null;
+        const created = await prisma.$transaction(async (tx) => {
             // A. Read cart inside tx — prevents TOCTOU
             const cart = await tx.cart.findUnique({
                 where: { userId },
@@ -228,6 +278,7 @@ export const initiatePayment = async (req: AuthRequest, res: Response) => {
                     promoCodeId,
                     paymentMethod: collectAtHome ? PAY_ON_COLLECTION : 'ONLINE',
                     idempotencyKey: idempotencyKey || undefined,
+                    requestHash: idempotencyKey ? hash : undefined,
                     items: {
                         create: cart.items.map(item => ({
                             patientId: item.patientId || selfPatientId!,
@@ -287,7 +338,20 @@ export const initiatePayment = async (req: AuthRequest, res: Response) => {
         }, {
             maxWait: 5000,
             timeout: 10000
+        }).catch((txError) => {
+            if (idempotencyKey && isDuplicateKeyError(txError)) {
+                raced = txError;
+                return null;
+            }
+            throw txError;
         });
+        if (!created) {
+            // The winner's booking is the answer.
+            const answered = await replayOrConflict();
+            if (answered) return answered;
+            throw raced;
+        }
+        const { booking, finalAmount, collectAtHome } = created;
 
         if (collectAtHome) {
             logBusinessEvent('pay_on_collection_booking_created', { bookingId: booking.id, amount: finalAmount });
@@ -360,9 +424,12 @@ export const initiatePayment = async (req: AuthRequest, res: Response) => {
                     logger.warn({ error: err, bookingId: booking.id }, 'first_order_referral_bonus_failed')
                 );
                 return res.json({ bookingId: booking.id, status: 'confirmed', amount: 0 });
-            } else {
-                return res.json({ bookingId: booking.id, status: 'payment_received_booking_pending', amount: 0 });
             }
+            // The lab refused it and the wallet and promo went back: say so, as verify and a replay do.
+            if (result.status === 'refunded_due_to_partner_error') {
+                return res.json({ bookingId: booking.id, status: 'refunded_due_to_partner_error', amount: 0 });
+            }
+            return res.json({ bookingId: booking.id, status: 'payment_received_booking_pending', amount: 0 });
         }
 
         return res.status(500).json({ error: 'Unexpected flow' });
