@@ -104,6 +104,23 @@ export async function findReplay(
     return { kind: 'replay', booking };
 }
 
+/** The outcome words verify uses (payments/verify.ts), so a client handles a replay and a verify alike. */
+export type SettledStatus = 'confirmed' | 'payment_received_booking_pending' | 'refunded_due_to_partner_error';
+
+/**
+ * What a replayed booking says about itself. INITIATED is still unpaid: null, and the reply carries
+ * its Razorpay order so the client can pay it. Anything later has been paid (or needs no payment), so
+ * the reply carries a status and no Razorpay order: a client must never open checkout for it again.
+ * PARTNER_FAILED is pending, as verify reports it: the retry queue is still placing it with the lab.
+ * REFUNDED never gets here: findReplay answers it with IDEMPOTENCY_KEY_ENDED.
+ */
+export function replayStatus(paymentStatus: Booking['paymentStatus']): SettledStatus | null {
+    if (paymentStatus === 'INITIATED') return null;
+    if (paymentStatus === 'CONFIRMED') return 'confirmed';
+    if (paymentStatus === 'REFUNDED') return 'refunded_due_to_partner_error';
+    return 'payment_received_booking_pending';
+}
+
 /** Two requests with the same key raced, and this one lost on Booking's (userId, idempotencyKey). */
 export function isDuplicateKeyError(error: unknown): boolean {
     const e = error as { code?: string; meta?: { target?: unknown } } | null;

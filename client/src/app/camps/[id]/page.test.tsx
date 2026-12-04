@@ -287,3 +287,74 @@ describe('camp checkout: idempotency key', () => {
         expect(keysSent()).toHaveLength(1);
     });
 });
+
+describe('camp checkout: a retry whose registration is already paid', () => {
+    const PAID = { razorpay_payment_id: 'pay_1', razorpay_order_id: 'order_1', razorpay_signature: 'sig' };
+    // The server's replay of a paid booking: a status, and no Razorpay order to pay twice.
+    const replay = (status: string) => ({ data: { bookingId: 'bk-1', status, amount: 50000, currency: 'INR', idempotent: true } });
+
+    /** Pays, verify fails (the key stays), the page is reloaded and Pay pressed again. */
+    async function payThenRetry(status: string) {
+        serve((n) => (n === 0 ? { data: ORDER } : replay(status)), () => new Error('Network Error'));
+        await open();
+        await pay();
+        await act(async () => lastRzp().handler(PAID));
+        expect(Razorpay).toHaveBeenCalledTimes(1);
+        Razorpay.mockClear();
+        m.push.mockReset();
+        m.toastSuccess.mockReset();
+        m.toastError.mockReset();
+        await open();
+        await pay();
+        expect(keysSent()[1]).toBe(keysSent()[0]);
+    }
+
+    it('pending: no Razorpay, My Bookings, and the key stays for the next retry', async () => {
+        await payThenRetry('payment_received_booking_pending');
+        expect(Razorpay).not.toHaveBeenCalled();
+        expect(m.push).toHaveBeenCalledWith('/profile?tab=bookings');
+        expect(m.toastSuccess).toHaveBeenCalledWith('Payment received. We are confirming your registration; check My Bookings shortly.', { duration: 8000 });
+        await open();
+        await pay();
+        expect(lastKey()).toBe(keysSent()[0]);
+    });
+
+    it('confirmed: no Razorpay, My Bookings, a success toast, and the key goes', async () => {
+        await payThenRetry('confirmed');
+        expect(Razorpay).not.toHaveBeenCalled();
+        expect(m.push).toHaveBeenCalledWith('/profile?tab=bookings');
+        expect(m.toastSuccess).toHaveBeenCalledWith('Registration confirmed!');
+        await open();
+        await pay();
+        expect(lastKey()).not.toBe(keysSent()[0]);
+    });
+
+    it('refunded: no Razorpay, My Bookings, the refund toast, and the key goes', async () => {
+        await payThenRetry('refunded_due_to_partner_error');
+        expect(Razorpay).not.toHaveBeenCalled();
+        expect(m.push).toHaveBeenCalledWith('/profile?tab=bookings');
+        expect(m.toastError).toHaveBeenCalledWith('We could not register you with the lab, so your payment is being refunded.', { duration: 8000 });
+        await open();
+        await pay();
+        expect(lastKey()).not.toBe(keysSent()[0]);
+    });
+
+    it('an unpaid replay (no status) still reopens the same Razorpay order', async () => {
+        serve((n) => ({ data: n === 0 ? ORDER : { ...ORDER, idempotent: true } }));
+        await open();
+        await pay();
+        dismiss();
+        await pay();
+        expect(Razorpay).toHaveBeenCalledTimes(2);
+        expect((Razorpay.mock.calls as unknown as { order_id: string }[][]).map((c) => c[0].order_id)).toEqual(['order_1', 'order_1']);
+    });
+
+    it('shows the server\'s error for a person already registered, without a retry or Razorpay', async () => {
+        serve(() => refusal('CAMP_ALREADY_REGISTERED', 'This person is already registered for this camp. Check My Bookings.'));
+        await open();
+        await pay();
+        expect(keysSent()).toHaveLength(1);
+        expect(m.toastError).toHaveBeenCalledWith('This person is already registered for this camp. Check My Bookings.');
+        expect(Razorpay).not.toHaveBeenCalled();
+    });
+});

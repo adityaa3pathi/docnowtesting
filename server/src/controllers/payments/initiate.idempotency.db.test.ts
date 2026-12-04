@@ -157,6 +157,42 @@ describeDb('lab checkout idempotency (real Postgres)', () => {
         expect(m.finalize).toHaveBeenCalledTimes(1);
     });
 
+    describe('a replayed booking that is past INITIATED says how it stands, with no Razorpay order to pay twice', () => {
+        // Payment taken, verify failed or stayed pending, the cart kept its key, Pay pressed again.
+        const cases = [
+            ['AUTHORIZED', 'payment_received_booking_pending'],
+            ['PAID', 'payment_received_booking_pending'],
+            ['PROCESSING', 'payment_received_booking_pending'],
+            ['PARTNER_FAILED', 'payment_received_booking_pending'],
+            ['CONFIRMED', 'confirmed'],
+        ] as const;
+        for (const [paymentStatus, status] of cases) {
+            it(`${paymentStatus} → ${status}`, async () => {
+                const s = await shopper();
+                const k = key();
+                const first = await initiate(s.token, { addressId: s.address.id }, k);
+                expect(first.body.razorpayOrderId).toBe('order_1');
+                await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus } });
+                const again = await initiate(s.token, { addressId: s.address.id }, k);
+                expect(again.status).toBe(200);
+                expect(again.body).toMatchObject({ bookingId: first.body.bookingId, status, idempotent: true });
+                expect(again.body).not.toHaveProperty('razorpayOrderId');
+                expect(again.body).not.toHaveProperty('keyId');
+                expect(await testDb.booking.count()).toBe(1);
+                expect(m.orderCreate).toHaveBeenCalledTimes(1);
+            });
+        }
+
+        it('an unpaid (INITIATED) replay still gets its Razorpay order and no status', async () => {
+            const s = await shopper();
+            const k = key();
+            const first = await initiate(s.token, { addressId: s.address.id }, k);
+            const again = await initiate(s.token, { addressId: s.address.id }, k);
+            expect(again.body).toMatchObject({ bookingId: first.body.bookingId, razorpayOrderId: first.body.razorpayOrderId, amount: first.body.amount, idempotent: true });
+            expect(again.body).not.toHaveProperty('status');
+        });
+    });
+
     it('makes one booking when the same key arrives twice at once', async () => {
         const s = await shopper();
         const k = key();

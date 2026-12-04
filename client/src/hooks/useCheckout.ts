@@ -91,6 +91,25 @@ export function useCheckout({
         const scope = cartScope(cartId);
         const forgetKeys = () => forgetCheckoutKeys(scope);
         let modalOpen = false;
+        /**
+         * Where a paid booking goes, from verify's answer or a replay's status (the server uses the
+         * same words for both). Settled (confirmed, or refunded after the lab failed it): the next
+         * checkout of this cart is a new order, so its keys go. Pending keeps them, so a retry gets
+         * this booking back instead of a second payment.
+         */
+        const settlePaid = async (bookingId: string, outcome: string | undefined) => {
+            const confirmed = outcome === 'confirmed' || outcome === 'already_confirmed';
+            const refunded = outcome === 'refunded_due_to_partner_error';
+            if (confirmed || refunded) forgetKeys();
+            if (confirmed) {
+                toast.success('Order placed successfully!');
+            } else if (refunded) {
+                toast.error('We could not book this test with the lab, so your payment is being refunded.', { duration: 8000 });
+            }
+            await refreshCart();
+            // Anything else: payment received, the booking is still being confirmed.
+            router.push(confirmed || refunded ? `/thank-you?bookingId=${bookingId}` : `/thank-you?bookingId=${bookingId}&status=pending`);
+        };
         try {
             busy.current = true;
             setCreatingOrder(true);
@@ -167,6 +186,14 @@ export function useCheckout({
                 return;
             }
 
+            // This key's booking is already paid (or needs no payment): a retry after verify failed
+            // or stayed pending, or a reload between paying and verify. Its reply has no Razorpay
+            // order; opening checkout again would ask for the money twice. Treat it as verify's answer.
+            if (initRes.data.idempotent && status) {
+                await settlePaid(bookingId, status);
+                return;
+            }
+
             if (status === 'confirmed' || amount === 0) {
                 forgetKeys();
                 toast.success('Order placed successfully!');
@@ -192,25 +219,7 @@ export function useCheckout({
                             razorpay_signature: response.razorpay_signature
                         });
 
-                        const verified = verifyRes.data.status;
-                        // The booking is settled (confirmed, or refunded after the lab failed it):
-                        // the next checkout of this cart is a new order. Pending keeps the key.
-                        if (verified === 'confirmed' || verified === 'already_confirmed' || verified === 'refunded_due_to_partner_error') {
-                            forgetKeys();
-                        }
-                        if (verified === 'confirmed' || verified === 'already_confirmed') {
-                            toast.success('Order placed successfully!');
-                            await refreshCart();
-                            router.push(`/thank-you?bookingId=${bookingId}`);
-                        } else if (verified === 'refunded_due_to_partner_error') {
-                            toast.error('We could not book this test with the lab, so your payment is being refunded.', { duration: 8000 });
-                            await refreshCart();
-                            router.push(`/thank-you?bookingId=${bookingId}`);
-                        } else {
-                            // Payment received but the booking is still being confirmed.
-                            await refreshCart();
-                            router.push(`/thank-you?bookingId=${bookingId}&status=pending`);
-                        }
+                        await settlePaid(bookingId, verifyRes.data.status);
                     } catch (verifyError: any) {
                         // A failed verify says nothing about the payment; the next page reads the real outcome.
                         console.error('Payment verification error:', verifyError);

@@ -413,3 +413,68 @@ describe('useCheckout: idempotency key', () => {
         expect(Razorpay).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('useCheckout: a retry whose booking is already paid', () => {
+    // The server's replay of a paid booking: a status, and no Razorpay order to pay twice.
+    const replay = (status: string) => ({ data: { bookingId: 'bk-2', status, amount: 129900, currency: 'INR', idempotent: true } });
+
+    /** Pays, verify leaves it pending (the key stays), then Pay is pressed again after a reload. */
+    async function payThenRetry(status: string) {
+        serve((n) => (n === 0 ? { data: ONLINE_ORDER } : replay(status)), () => ({ data: { status: 'payment_received_booking_pending' } }));
+        const root = mount('ONLINE');
+        await act(async () => seen!.handleCheckout());
+        await act(async () => lastRzp().handler(PAID));
+        act(() => root.unmount());
+        expect(Razorpay).toHaveBeenCalledTimes(1);
+        Razorpay.mockClear();
+        razorpayReads = 0;
+        m.push.mockReset();
+        m.toastSuccess.mockReset();
+        m.toastError.mockReset();
+        await checkout();
+        expect(keysSent()[1]).toBe(keysSent()[0]);
+    }
+
+    it('pending: no Razorpay, the pending thank-you page, and the key stays for the next retry', async () => {
+        await payThenRetry('payment_received_booking_pending');
+        expect(Razorpay).not.toHaveBeenCalled();
+        expect(razorpayReads).toBe(0);
+        expect(m.push).toHaveBeenCalledWith('/thank-you?bookingId=bk-2&status=pending');
+        expect(m.toastSuccess).not.toHaveBeenCalled();
+        expect(m.toastError).not.toHaveBeenCalled();
+        expect(seen!.creatingOrder).toBe(false);
+        await checkout();
+        expect(lastKey()).toBe(keysSent()[0]);
+    });
+
+    it('confirmed: no Razorpay, the thank-you page, a success toast, and the key goes', async () => {
+        await payThenRetry('confirmed');
+        expect(Razorpay).not.toHaveBeenCalled();
+        expect(razorpayReads).toBe(0);
+        expect(m.push).toHaveBeenCalledWith('/thank-you?bookingId=bk-2');
+        expect(m.toastSuccess).toHaveBeenCalledWith('Order placed successfully!');
+        await checkout();
+        expect(lastKey()).not.toBe(keysSent()[0]);
+    });
+
+    it('refunded: no Razorpay, the thank-you page, the refund toast, and the key goes', async () => {
+        await payThenRetry('refunded_due_to_partner_error');
+        expect(Razorpay).not.toHaveBeenCalled();
+        expect(m.push).toHaveBeenCalledWith('/thank-you?bookingId=bk-2');
+        expect(m.toastError).toHaveBeenCalledWith('We could not book this test with the lab, so your payment is being refunded.', { duration: 8000 });
+        await checkout();
+        expect(lastKey()).not.toBe(keysSent()[0]);
+    });
+
+    it('an unpaid replay (no status) still reopens the same Razorpay order', async () => {
+        serve((n) => ({ data: n === 0 ? ONLINE_ORDER : { ...ONLINE_ORDER, idempotent: true } }));
+        const root = mount('ONLINE');
+        await act(async () => seen!.handleCheckout());
+        act(() => lastRzp().modal.ondismiss());
+        act(() => root.unmount());
+        await checkout();
+        expect(Razorpay).toHaveBeenCalledTimes(2);
+        expect((Razorpay.mock.calls as unknown as { order_id: string }[][]).map((c) => c[0].order_id)).toEqual(['order_9', 'order_9']);
+        expect(keysSent()[1]).toBe(keysSent()[0]);
+    });
+});

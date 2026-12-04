@@ -24,7 +24,10 @@ import { tryAwardFirstOrderBonus } from '../../utils/referralService';
 import { finalizeBooking } from '../../services/bookingFinalization';
 import { logAlert, logBusinessEvent, logger } from '../../utils/logger';
 import { campCheckoutSchema } from './camps.types';
-import { findReplay, isDuplicateKeyError, readIdempotencyKey, requestHash } from '../../utils/bookingIdempotency';
+import { findReplay, isDuplicateKeyError, readIdempotencyKey, replayStatus, requestHash } from '../../utils/bookingIdempotency';
+
+/** Paid, or past payment: a registration that stands (PARTNER_FAILED is still being placed). */
+export const CAMP_REGISTERED_STATES = ['AUTHORIZED', 'PAID', 'PROCESSING', 'CONFIRMED', 'PARTNER_FAILED'] as const;
 
 export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
     const userId = req.userId!;
@@ -56,6 +59,17 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
             if (found.kind === 'replay') {
                 const existing = found.booking;
                 logBusinessEvent('camp_checkout_idempotent_hit', { bookingId: existing.id, paymentStatus: existing.paymentStatus }, 'debug');
+                // Paid (or needing no payment): say how it stands, with no Razorpay order to pay twice.
+                const status = replayStatus(existing.paymentStatus);
+                if (status) {
+                    return res.json({
+                        bookingId: existing.id,
+                        status,
+                        amount: existing.finalAmount * 100,
+                        currency: 'INR',
+                        idempotent: true,
+                    });
+                }
                 return res.json({
                     bookingId: existing.id,
                     razorpayOrderId: existing.razorpayOrderId,
@@ -111,6 +125,29 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
                 error: 'Some tests in this camp are currently unavailable',
                 code: 'DISABLED_ITEMS',
                 disabledItems: disabledItems.map(i => ({ name: i.catalogItem.name })),
+            });
+        }
+
+        // One paid registration per person per camp. A new tab (or a cleared session) makes a new
+        // key, so the key alone can't stop a second payment for the same person. Camp bookings can't
+        // be cancelled online, so a second one would only be a mistake to refund by hand. An unpaid
+        // registration (INITIATED) does not block: it expires, and blocking would lock the person out
+        // until it did. The key's own booking never reaches here: the replay above answered it.
+        const registered = await prisma.booking.findFirst({
+            where: {
+                userId,
+                campId: camp.id,
+                paymentStatus: { in: [...CAMP_REGISTERED_STATES] },
+                items: { some: { patientId } },
+            },
+            select: { id: true },
+        });
+        if (registered) {
+            logBusinessEvent('camp_checkout_already_registered', { bookingId: registered.id, campId: camp.id }, 'debug');
+            return res.status(409).json({
+                error: 'This person is already registered for this camp. Check My Bookings.',
+                code: 'CAMP_ALREADY_REGISTERED',
+                bookingId: registered.id,
             });
         }
 

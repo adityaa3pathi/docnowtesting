@@ -53,6 +53,8 @@ interface CheckoutResponse {
     currency: string;
     keyId: string;
     status?: string;
+    /** Set when the server answered with the booking this key already made. */
+    idempotent?: boolean;
 }
 
 // ── Helpers ──────────────────────────────────────────
@@ -262,6 +264,25 @@ export default function CampRegistrationPage() {
         const forgetKeys = () => forgetCheckoutKeys(scope);
         const promo = promoApplied ? promoCode.trim() : undefined;
         const order = { patientId: selectedPatientId, promoCode: promo, useWallet };
+        /**
+         * Where a paid registration goes, from verify's answer or a replay's status (the server
+         * uses the same words for both). Only a confirmed booking is "confirmed", as in the lab
+         * checkout. Confirmed or refunded forgets the camp's keys. A pending replay keeps them, so
+         * another retry still gets this booking back rather than a second payment.
+         */
+        const settlePaid = (outcome: string | undefined, { forgetPending }: { forgetPending: boolean }) => {
+            const confirmed = outcome === 'confirmed' || outcome === 'already_confirmed';
+            const refunded = outcome === 'refunded_due_to_partner_error';
+            if (confirmed || refunded || forgetPending) forgetKeys();
+            if (confirmed) {
+                toast.success('Registration confirmed!');
+            } else if (refunded) {
+                toast.error('We could not register you with the lab, so your payment is being refunded.', { duration: 8000 });
+            } else {
+                toast.success('Payment received. We are confirming your registration; check My Bookings shortly.', { duration: 8000 });
+            }
+            router.push('/profile?tab=bookings');
+        };
         checkingOut.current = true;
         setIsCheckingOut(true);
         try {
@@ -278,6 +299,14 @@ export default function CampRegistrationPage() {
             );
 
             const data: CheckoutResponse = checkoutRes.data;
+
+            // This key's registration is already paid (or needs no payment): a retry or a reload
+            // between paying and verify. Its reply has no Razorpay order; opening checkout again
+            // would ask for the money twice. Treat the status as verify's answer.
+            if (data.idempotent && data.status) {
+                settlePaid(data.status, { forgetPending: false });
+                return;
+            }
 
             // If fully covered by wallet/promo, no payment needed
             if (data.status === 'confirmed' || data.amount === 0) {
@@ -309,18 +338,9 @@ export default function CampRegistrationPage() {
                             razorpay_signature: response.razorpay_signature,
                         });
                         // Paid: confirmed, refunded after the lab failed it, or still being placed.
-                        // The next registration is a new order.
-                        forgetKeys();
-                        // Same contract as the lab checkout: only a confirmed booking is "confirmed".
-                        const verified = verifyRes.data?.status;
-                        if (verified === 'confirmed' || verified === 'already_confirmed') {
-                            toast.success('Registration confirmed!');
-                        } else if (verified === 'refunded_due_to_partner_error') {
-                            toast.error('We could not register you with the lab, so your payment is being refunded.', { duration: 8000 });
-                        } else {
-                            toast.success('Payment received. We are confirming your registration; check My Bookings shortly.', { duration: 8000 });
-                        }
-                        router.push('/profile?tab=bookings');
+                        // The next registration is a new order, pending included: the person is
+                        // sent to My Bookings, where this one shows.
+                        settlePaid(verifyRes.data?.status, { forgetPending: true });
                     } catch (verifyError: any) {
                         // A failed verify says nothing about the payment itself.
                         console.error('Payment verification error:', verifyError);

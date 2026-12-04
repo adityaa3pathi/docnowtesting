@@ -107,6 +107,85 @@ describeDb('camp checkout idempotency (real Postgres)', () => {
         expect(again.body.code).toBe('IDEMPOTENCY_KEY_ENDED');
     });
 
+    describe('a replayed booking that is past INITIATED says how it stands, with no Razorpay order to pay twice', () => {
+        const cases = [
+            ['AUTHORIZED', 'payment_received_booking_pending'],
+            ['PAID', 'payment_received_booking_pending'],
+            ['PROCESSING', 'payment_received_booking_pending'],
+            ['PARTNER_FAILED', 'payment_received_booking_pending'],
+            ['CONFIRMED', 'confirmed'],
+        ] as const;
+        for (const [paymentStatus, status] of cases) {
+            it(`${paymentStatus} → ${status}`, async () => {
+                const r = await registrant();
+                const k = key();
+                const first = await checkout(r.token, { patientId: r.patient.id }, k);
+                expect(first.body.razorpayOrderId).toBe('order_1');
+                await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus } });
+                const again = await checkout(r.token, { patientId: r.patient.id }, k);
+                expect(again.status).toBe(200);
+                expect(again.body).toMatchObject({ bookingId: first.body.bookingId, status, idempotent: true });
+                expect(again.body).not.toHaveProperty('razorpayOrderId');
+                expect(again.body).not.toHaveProperty('keyId');
+                expect(await testDb.booking.count()).toBe(1);
+                expect(m.orderCreate).toHaveBeenCalledTimes(1);
+            });
+        }
+
+        it('an unpaid (INITIATED) replay still gets its Razorpay order and no status', async () => {
+            const r = await registrant();
+            const k = key();
+            const first = await checkout(r.token, { patientId: r.patient.id }, k);
+            const again = await checkout(r.token, { patientId: r.patient.id }, k);
+            expect(again.body).toMatchObject({ bookingId: first.body.bookingId, razorpayOrderId: 'order_1', amount: 49900, idempotent: true });
+            expect(again.body).not.toHaveProperty('status');
+        });
+    });
+
+    describe('one paid registration per person per camp', () => {
+        for (const paymentStatus of ['AUTHORIZED', 'PAID', 'PROCESSING', 'CONFIRMED', 'PARTNER_FAILED'] as const) {
+            it(`refuses a second registration (new key) while the first is ${paymentStatus}`, async () => {
+                const r = await registrant();
+                const first = await checkout(r.token, { patientId: r.patient.id }, key());
+                await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus } });
+                const second = await checkout(r.token, { patientId: r.patient.id }, key());
+                expect(second.status).toBe(409);
+                expect(second.body).toMatchObject({ code: 'CAMP_ALREADY_REGISTERED', bookingId: first.body.bookingId });
+                expect(await testDb.booking.count()).toBe(1);
+                expect(m.orderCreate).toHaveBeenCalledTimes(1);
+            });
+        }
+
+        it('also refuses without a key', async () => {
+            const r = await registrant();
+            const first = await checkout(r.token, { patientId: r.patient.id });
+            await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: 'CONFIRMED' } });
+            const second = await checkout(r.token, { patientId: r.patient.id });
+            expect(second.status).toBe(409);
+            expect(second.body.code).toBe('CAMP_ALREADY_REGISTERED');
+        });
+
+        it('lets an unpaid or ended registration be followed by a new one', async () => {
+            const r = await registrant();
+            const unpaid = await checkout(r.token, { patientId: r.patient.id }, key());
+            const second = await checkout(r.token, { patientId: r.patient.id }, key());
+            expect(second.status).toBe(200);
+            expect(second.body.bookingId).not.toBe(unpaid.body.bookingId);
+            for (const paymentStatus of ['FAILED', 'CANCELLED', 'EXPIRED', 'REFUNDED'] as const) {
+                await testDb.booking.updateMany({ where: { campId }, data: { paymentStatus } });
+                expect((await checkout(r.token, { patientId: r.patient.id }, key())).status).toBe(200);
+            }
+        });
+
+        it('lets another person of the same account register', async () => {
+            const r = await registrant();
+            const other = await makePatient(r.user.id);
+            const first = await checkout(r.token, { patientId: r.patient.id }, key());
+            await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: 'CONFIRMED' } });
+            expect((await checkout(r.token, { patientId: other.id }, key())).status).toBe(200);
+        });
+    });
+
     it('refuses a malformed key', async () => {
         const r = await registrant();
         const res = await checkout(r.token, { patientId: r.patient.id }, 'no good');

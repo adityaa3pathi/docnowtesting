@@ -12,17 +12,18 @@ import { finalizeBooking } from '../../services/bookingFinalization';
 import { logAlert, logBusinessEvent, logger } from '../../utils/logger';
 import { getCollectionFee } from '../../utils/collectionFee';
 import { collectAmount, COD_PAYMENT_PREFIX, PAY_ON_COLLECTION, payOnCollectionEnabled } from '../../services/payOnCollection';
-import { findReplay, isDuplicateKeyError, readIdempotencyKey, requestHash, type ItemRef } from '../../utils/bookingIdempotency';
+import { findReplay, isDuplicateKeyError, readIdempotencyKey, replayStatus, requestHash, type ItemRef } from '../../utils/bookingIdempotency';
 import type { Booking } from '@prisma/client';
 
 /** The reply for a booking this key already made: the same shape the first request got. */
 function replayReply(existing: Booking) {
+    const status = replayStatus(existing.paymentStatus);
     // A retried pay-on-collection checkout must not open Razorpay for an order with no Razorpay order.
     if (existing.paymentMethod === PAY_ON_COLLECTION) {
         return {
             bookingId: existing.id,
             paymentMethod: PAY_ON_COLLECTION,
-            status: existing.paymentStatus === 'CONFIRMED' ? 'confirmed' : 'payment_received_booking_pending',
+            status: status ?? 'payment_received_booking_pending',
             amount: existing.finalAmount,
             idempotent: true,
         };
@@ -30,8 +31,18 @@ function replayReply(existing: Booking) {
     if (existing.finalAmount === 0) {
         return {
             bookingId: existing.id,
-            status: existing.paymentStatus === 'CONFIRMED' ? 'confirmed' : 'payment_received_booking_pending',
+            status: status ?? 'payment_received_booking_pending',
             amount: 0,
+            idempotent: true,
+        };
+    }
+    // Paid (or past payment): say how it stands, with no Razorpay order, so no client pays it twice.
+    if (status) {
+        return {
+            bookingId: existing.id,
+            status,
+            amount: existing.finalAmount * 100,
+            currency: 'INR',
             idempotent: true,
         };
     }

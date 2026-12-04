@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { describe, expect, it } from 'vitest';
 
-import { isDuplicateKeyError, readIdempotencyKey, requestHash, sameItems } from './bookingIdempotency';
+import { isDuplicateKeyError, readIdempotencyKey, replayStatus, requestHash, sameItems } from './bookingIdempotency';
 
 describe('readIdempotencyKey', () => {
     it('accepts no key (the website sends none yet), the app\'s k_<uuid> and a plain UUID', () => {
@@ -47,5 +47,18 @@ describe('isDuplicateKeyError', () => {
         expect(isDuplicateKeyError({ code: 'P2002', meta: { target: 'Booking_userId_idempotencyKey_key' } })).toBe(true);
         expect(isDuplicateKeyError({ code: 'P2002', meta: { target: ['razorpayOrderId'] } })).toBe(false);
         expect(isDuplicateKeyError(new Error('Cart is empty'))).toBe(false);
+    });
+});
+
+describe('replayStatus', () => {
+    it('leaves an unpaid booking without a status, so its reply still carries the Razorpay order', () => {
+        expect(replayStatus('INITIATED')).toBeNull();
+    });
+
+    it('gives anything past payment the status verify would give, so no client pays it again', () => {
+        expect(replayStatus('CONFIRMED')).toBe('confirmed');
+        for (const s of ['AUTHORIZED', 'PAID', 'PROCESSING', 'PARTNER_FAILED'] as const) {
+            expect(replayStatus(s)).toBe('payment_received_booking_pending');
+        }
     });
 });
