@@ -300,19 +300,13 @@ export default function CampRegistrationPage() {
 
             const data: CheckoutResponse = checkoutRes.data;
 
-            // This key's registration is already paid (or needs no payment): a retry or a reload
-            // between paying and verify. Its reply has no Razorpay order; opening checkout again
-            // would ask for the money twice. Treat the status as verify's answer.
-            if (data.idempotent && data.status) {
+            // A reply with a status, or nothing to pay, is already settled; treat it as verify's
+            // answer and never open checkout, which would ask for the money twice. That is a replay
+            // of a paid registration (a retry, or a reload between paying and verify), or a first
+            // reply that needed no payment (wallet or promo covered it). Pending keeps the key, so
+            // another try gets this registration back instead of making a second one.
+            if (data.status || data.amount === 0) {
                 settlePaid(data.status, { forgetPending: false });
-                return;
-            }
-
-            // If fully covered by wallet/promo, no payment needed
-            if (data.status === 'confirmed' || data.amount === 0) {
-                forgetKeys();
-                toast.success('Registration confirmed!');
-                router.push('/profile?tab=bookings');
                 return;
             }
 

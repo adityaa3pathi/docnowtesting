@@ -275,7 +275,7 @@ describe('useCheckout: idempotency key', () => {
         });
 
         it('zero amount', async () => {
-            serve(() => ({ data: { bookingId: 'bk-1', amount: 0, paymentMethod: 'ONLINE' } }));
+            serve(() => ({ data: { bookingId: 'bk-1', status: 'confirmed', amount: 0 } }));
             await checkout();
             await expectFreshKeyNext(keysSent()[0]);
         });
@@ -476,5 +476,43 @@ describe('useCheckout: a retry whose booking is already paid', () => {
         expect(Razorpay).toHaveBeenCalledTimes(2);
         expect((Razorpay.mock.calls as unknown as { order_id: string }[][]).map((c) => c[0].order_id)).toEqual(['order_9', 'order_9']);
         expect(keysSent()[1]).toBe(keysSent()[0]);
+    });
+});
+
+describe('useCheckout: a first reply with nothing to pay (wallet or promo covered it)', () => {
+    // The server's first answer for a zero-amount order: placed, and finalize either confirmed it
+    // with the lab or left it pending (or the lab refused it and the wallet went back).
+    const zero = (status: string) => ({ data: { bookingId: 'bk-0', status, amount: 0 } });
+
+    it('pending: the pending thank-you page, no success toast, and the key stays for a retry', async () => {
+        serve(() => zero('payment_received_booking_pending'));
+        await checkout();
+        expect(m.push).toHaveBeenCalledWith('/thank-you?bookingId=bk-0&status=pending');
+        expect(m.toastSuccess).not.toHaveBeenCalled();
+        expect(m.toastError).not.toHaveBeenCalled();
+        expect(Razorpay).not.toHaveBeenCalled();
+        expect(seen!.creatingOrder).toBe(false);
+        await checkout();
+        expect(keysSent()[1]).toBe(keysSent()[0]);
+    });
+
+    it('confirmed: unchanged, the thank-you page, a success toast, and the key goes', async () => {
+        serve(() => zero('confirmed'));
+        await checkout();
+        expect(m.push).toHaveBeenCalledWith('/thank-you?bookingId=bk-0');
+        expect(m.toastSuccess).toHaveBeenCalledWith('Order placed successfully!');
+        expect(Razorpay).not.toHaveBeenCalled();
+        await checkout();
+        expect(keysSent()[1]).not.toBe(keysSent()[0]);
+    });
+
+    it('refunded: the thank-you page with the refund toast, no success toast, and the key goes', async () => {
+        serve(() => zero('refunded_due_to_partner_error'));
+        await checkout();
+        expect(m.push).toHaveBeenCalledWith('/thank-you?bookingId=bk-0');
+        expect(m.toastSuccess).not.toHaveBeenCalled();
+        expect(m.toastError).toHaveBeenCalledWith('We could not book this test with the lab, so your payment is being refunded.', { duration: 8000 });
+        await checkout();
+        expect(keysSent()[1]).not.toBe(keysSent()[0]);
     });
 });

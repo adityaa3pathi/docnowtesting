@@ -142,6 +142,32 @@ describeDb('camp checkout idempotency (real Postgres)', () => {
         });
     });
 
+    describe('a registration refunded because the lab never took it', () => {
+        it('is answered with the refund and no Razorpay order, not a 409', async () => {
+            const r = await registrant();
+            const k = key();
+            const first = await checkout(r.token, { patientId: r.patient.id }, k);
+            await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: 'REFUNDED', status: 'Refunded' } });
+            const again = await checkout(r.token, { patientId: r.patient.id }, k);
+            expect(again.status).toBe(200);
+            expect(again.body).toMatchObject({ bookingId: first.body.bookingId, status: 'refunded_due_to_partner_error', idempotent: true });
+            expect(again.body).not.toHaveProperty('razorpayOrderId');
+            expect(again.body).not.toHaveProperty('keyId');
+            expect(await testDb.booking.count()).toBe(1);
+            expect(m.orderCreate).toHaveBeenCalledTimes(1);
+        });
+
+        it('one the lab took and that was refunded later still ends the key (409)', async () => {
+            const r = await registrant();
+            const k = key();
+            const first = await checkout(r.token, { patientId: r.patient.id }, k);
+            await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: 'REFUNDED', partnerBookingId: 'HL-1' } });
+            const again = await checkout(r.token, { patientId: r.patient.id }, k);
+            expect(again.status).toBe(409);
+            expect(again.body.code).toBe('IDEMPOTENCY_KEY_ENDED');
+        });
+    });
+
     describe('one paid registration per person per camp', () => {
         for (const paymentStatus of ['AUTHORIZED', 'PAID', 'PROCESSING', 'CONFIRMED', 'PARTNER_FAILED'] as const) {
             it(`refuses a second registration (new key) while the first is ${paymentStatus}`, async () => {

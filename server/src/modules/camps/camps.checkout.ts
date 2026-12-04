@@ -382,9 +382,12 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
                     logger.warn({ error: err, bookingId: booking.id }, 'camp_first_order_referral_bonus_failed')
                 );
                 return res.json({ bookingId: booking.id, status: 'confirmed', amount: 0 });
-            } else {
-                return res.json({ bookingId: booking.id, status: 'payment_received_booking_pending', amount: 0 });
             }
+            // The lab refused it and the wallet and promo went back: say so, as verify and a replay do.
+            if (result.status === 'refunded_due_to_partner_error') {
+                return res.json({ bookingId: booking.id, status: 'refunded_due_to_partner_error', amount: 0 });
+            }
+            return res.json({ bookingId: booking.id, status: 'payment_received_booking_pending', amount: 0 });
         }
 
         return res.status(500).json({ error: 'Unexpected flow' });

@@ -5,8 +5,10 @@
  * - A key belongs to one user: another account's key never matches (Booking @@unique([userId, idempotencyKey])).
  * - A key stands for one request: the stored hash of what was asked must match, otherwise 409.
  * - The same key and request return the booking already made, while it is live.
- * - A key whose booking ended (failed, cancelled, expired, refunded) gets a clear 409, so the client
- *   starts again with a new key, instead of a unique-constraint error.
+ * - A key whose booking ended (failed, cancelled, expired) gets a clear 409, so the client starts
+ *   again with a new key, instead of a unique-constraint error.
+ * - A key whose booking was paid and then refunded because the lab could not take it is answered
+ *   like verify answers it (refunded_due_to_partner_error), not with a 409: see refundedByPartner.
  * - Two requests at once with the same key make one booking: the loser sees the winner's.
  *
  * The key stays optional: the website's lab checkout does not send one yet.
@@ -19,8 +21,21 @@ export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** Bookings a retry should get back: alive, paid, or paid and still being placed with the lab. */
 const REPLAYABLE = new Set(['INITIATED', 'AUTHORIZED', 'PAID', 'PROCESSING', 'CONFIRMED', 'PARTNER_FAILED']);
-/** Bookings that are over: a new attempt needs a new key. */
+/** Bookings that are over: a new attempt needs a new key. REFUNDED is one, except as below. */
 const ENDED = new Set(['FAILED', 'CANCELLED', 'EXPIRED', 'REFUNDED']);
+
+/**
+ * A booking refunded because the lab never took it (finalizeBooking or the reconciler refunded it),
+ * as opposed to one placed with the lab and refunded later on cancellation (it has a partner booking
+ * id). Its key is answered with the refund, not a 409: that refund can happen without verify ever
+ * answering (the webhook's fallback or the retry queue, after a reload mid-verify), and neither of
+ * those clears the cart. A 409 made the client retry with a fresh key against the still-full cart,
+ * so the person could pay again without ever hearing the first payment was refunded.
+ * Pay on collection is left out: nothing was taken, so a fresh attempt is the right answer.
+ */
+function refundedByPartner(booking: Pick<Booking, 'paymentStatus' | 'paymentMethod' | 'partnerBookingId'>): boolean {
+    return booking.paymentStatus === 'REFUNDED' && booking.paymentMethod !== 'PAY_ON_COLLECTION' && !booking.partnerBookingId;
+}
 
 export type KeyRead = { ok: true; key: string | undefined } | { ok: false; status: 400; body: IdempotencyError };
 
@@ -91,8 +106,8 @@ export async function findReplay(
     if (!found) return { kind: 'none' };
     // Bookings made before request hashes were stored can't be compared; they keep the old behaviour.
     if (found.requestHash && found.requestHash !== hash) return conflict('IDEMPOTENCY_KEY_REUSED', REUSED_MESSAGE);
-    if (ENDED.has(found.paymentStatus)) return conflict('IDEMPOTENCY_KEY_ENDED', ENDED_MESSAGE);
-    if (!REPLAYABLE.has(found.paymentStatus)) return conflict('IDEMPOTENCY_KEY_ENDED', ENDED_MESSAGE);
+    if (ENDED.has(found.paymentStatus) && !refundedByPartner(found)) return conflict('IDEMPOTENCY_KEY_ENDED', ENDED_MESSAGE);
+    if (!REPLAYABLE.has(found.paymentStatus) && !refundedByPartner(found)) return conflict('IDEMPOTENCY_KEY_ENDED', ENDED_MESSAGE);
     if (found.paymentStatus === 'INITIATED') {
         if (currentItems && !sameItems(found.items, await currentItems())) return conflict('IDEMPOTENCY_KEY_REUSED', REUSED_MESSAGE);
         // An online order whose Razorpay order isn't attached yet: the first request is still running.
@@ -112,7 +127,7 @@ export type SettledStatus = 'confirmed' | 'payment_received_booking_pending' | '
  * its Razorpay order so the client can pay it. Anything later has been paid (or needs no payment), so
  * the reply carries a status and no Razorpay order: a client must never open checkout for it again.
  * PARTNER_FAILED is pending, as verify reports it: the retry queue is still placing it with the lab.
- * REFUNDED never gets here: findReplay answers it with IDEMPOTENCY_KEY_ENDED.
+ * REFUNDED gets here only when the lab never took it (findReplay answers the rest with a 409).
  */
 export function replayStatus(paymentStatus: Booking['paymentStatus']): SettledStatus | null {
     if (paymentStatus === 'INITIATED') return null;

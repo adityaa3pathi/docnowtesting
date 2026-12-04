@@ -133,7 +133,7 @@ describeDb('lab checkout idempotency (real Postgres)', () => {
 
     it('treats every ended status the same way', async () => {
         const s = await shopper();
-        for (const status of ['CANCELLED', 'EXPIRED', 'REFUNDED'] as const) {
+        for (const status of ['CANCELLED', 'EXPIRED'] as const) {
             const k = key();
             const first = await initiate(s.token, { addressId: s.address.id }, k);
             await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: status } });
@@ -141,6 +141,74 @@ describeDb('lab checkout idempotency (real Postgres)', () => {
             expect(res.status).toBe(409);
             expect(res.body.code).toBe('IDEMPOTENCY_KEY_ENDED');
         }
+    });
+
+    describe('a booking refunded because the lab never took it', () => {
+        // Paid, the lab refused it, the webhook fallback or the retry queue refunded it. Verify never
+        // answered, so nothing cleared the cart; the person presses Pay again with the same key.
+        it('is answered with the refund and no Razorpay order, not a 409 that leads to paying again', async () => {
+            const s = await shopper();
+            const k = key();
+            const first = await initiate(s.token, { addressId: s.address.id }, k);
+            await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: 'REFUNDED', status: 'Refunded' } });
+            // The cart is still full: the refund did not come through verify.
+            expect(await testDb.cartItem.count({ where: { cartId: s.cart.id } })).toBe(1);
+            const again = await initiate(s.token, { addressId: s.address.id }, k);
+            expect(again.status).toBe(200);
+            expect(again.body).toMatchObject({ bookingId: first.body.bookingId, status: 'refunded_due_to_partner_error', idempotent: true });
+            expect(again.body).not.toHaveProperty('razorpayOrderId');
+            expect(again.body).not.toHaveProperty('keyId');
+            expect(await testDb.booking.count()).toBe(1);
+            expect(m.orderCreate).toHaveBeenCalledTimes(1);
+        });
+
+        it('a zero-amount order refunded the same way says so too, on the first reply and on a replay', async () => {
+            const s = await shopper();
+            await makeWallet(s.user.id, 100000);
+            m.finalize.mockImplementationOnce(async (bookingId: string) => {
+                await testDb.booking.update({ where: { id: bookingId }, data: { paymentStatus: 'REFUNDED', status: 'Refunded' } });
+                return { status: 'refunded_due_to_partner_error' };
+            });
+            const k = key();
+            const first = await initiate(s.token, { addressId: s.address.id, useWallet: true }, k);
+            expect(first.body).toMatchObject({ status: 'refunded_due_to_partner_error', amount: 0 });
+            const again = await initiate(s.token, { addressId: s.address.id, useWallet: true }, k);
+            expect(again.status).toBe(200);
+            expect(again.body).toMatchObject({ bookingId: first.body.bookingId, status: 'refunded_due_to_partner_error', amount: 0, idempotent: true });
+        });
+
+        it('a request for a different order with that key is still refused as reused', async () => {
+            const s = await shopper();
+            const k = key();
+            const first = await initiate(s.token, { addressId: s.address.id }, k);
+            await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: 'REFUNDED' } });
+            const other = await makeAddress(s.user.id);
+            const res = await initiate(s.token, { addressId: other.id }, k);
+            expect(res.status).toBe(409);
+            expect(res.body.code).toBe('IDEMPOTENCY_KEY_REUSED');
+        });
+    });
+
+    describe('other refunds still end the key (409 ENDED)', () => {
+        it('a booking the lab took and that was refunded on cancellation', async () => {
+            const s = await shopper();
+            const k = key();
+            const first = await initiate(s.token, { addressId: s.address.id }, k);
+            await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: 'REFUNDED', partnerBookingId: 'HL-1' } });
+            const res = await initiate(s.token, { addressId: s.address.id }, k);
+            expect(res.status).toBe(409);
+            expect(res.body.code).toBe('IDEMPOTENCY_KEY_ENDED');
+        });
+
+        it('a pay-on-collection booking, where nothing was taken', async () => {
+            const s = await shopper();
+            const k = key();
+            const first = await initiate(s.token, { addressId: s.address.id }, k);
+            await testDb.booking.update({ where: { id: first.body.bookingId }, data: { paymentStatus: 'REFUNDED', paymentMethod: 'PAY_ON_COLLECTION' } });
+            const res = await initiate(s.token, { addressId: s.address.id }, k);
+            expect(res.status).toBe(409);
+            expect(res.body.code).toBe('IDEMPOTENCY_KEY_ENDED');
+        });
     });
 
     it('returns a paid booking even after its cart was cleared (a lost response, retried)', async () => {

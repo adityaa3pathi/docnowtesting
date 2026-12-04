@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { describe, expect, it } from 'vitest';
 
-import { isDuplicateKeyError, readIdempotencyKey, replayStatus, requestHash, sameItems } from './bookingIdempotency';
+import { findReplay, isDuplicateKeyError, readIdempotencyKey, replayStatus, requestHash, sameItems } from './bookingIdempotency';
 
 describe('readIdempotencyKey', () => {
     it('accepts no key (the website sends none yet), the app\'s k_<uuid> and a plain UUID', () => {
@@ -60,5 +60,38 @@ describe('replayStatus', () => {
         for (const s of ['AUTHORIZED', 'PAID', 'PROCESSING', 'PARTNER_FAILED'] as const) {
             expect(replayStatus(s)).toBe('payment_received_booking_pending');
         }
+    });
+});
+
+describe('findReplay for a refunded booking', () => {
+    // Only booking.findUnique is used; the DB tests cover the same rules against Postgres.
+    const hash = requestHash({ order: 'one' });
+    const dbWith = (booking: Record<string, unknown>) =>
+        ({ booking: { findUnique: async () => ({ id: 'b1', requestHash: hash, paymentMethod: 'ONLINE', partnerBookingId: null, items: [], ...booking }) } }) as any;
+    const find = (booking: Record<string, unknown>) => findReplay(dbWith(booking), 'u1', `k_${randomUUID()}`, hash);
+
+    it('replays a booking the lab never took, so the client hears about the refund instead of paying again', async () => {
+        const found = await find({ paymentStatus: 'REFUNDED' });
+        expect(found).toMatchObject({ kind: 'replay', booking: { id: 'b1' } });
+        expect(found.kind === 'replay' && replayStatus(found.booking.paymentStatus)).toBe('refunded_due_to_partner_error');
+    });
+
+    it('ends the key for a refund after the lab took it, or with nothing taken (pay on collection)', async () => {
+        for (const booking of [{ partnerBookingId: 'HL-1' }, { paymentMethod: 'PAY_ON_COLLECTION' }]) {
+            expect(await find({ paymentStatus: 'REFUNDED', ...booking })).toMatchObject({ kind: 'conflict', status: 409, body: { code: 'IDEMPOTENCY_KEY_ENDED' } });
+        }
+    });
+
+    it('keeps FAILED, CANCELLED and EXPIRED as ended', async () => {
+        for (const paymentStatus of ['FAILED', 'CANCELLED', 'EXPIRED']) {
+            expect(await find({ paymentStatus })).toMatchObject({ kind: 'conflict', body: { code: 'IDEMPOTENCY_KEY_ENDED' } });
+        }
+    });
+
+    it('still refuses the key for a different request', async () => {
+        expect(await find({ paymentStatus: 'REFUNDED', requestHash: requestHash({ order: 'two' }) })).toMatchObject({
+            kind: 'conflict',
+            body: { code: 'IDEMPOTENCY_KEY_REUSED' },
+        });
     });
 });

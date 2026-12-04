@@ -186,19 +186,15 @@ export function useCheckout({
                 return;
             }
 
-            // This key's booking is already paid (or needs no payment): a retry after verify failed
-            // or stayed pending, or a reload between paying and verify. Its reply has no Razorpay
-            // order; opening checkout again would ask for the money twice. Treat it as verify's answer.
-            if (initRes.data.idempotent && status) {
+            // A reply with a status, or nothing to pay, is already settled; treat it as verify's
+            // answer and never open checkout, which would ask for the money twice. That is a replay
+            // of a paid booking (a retry after verify failed or stayed pending, or a reload between
+            // paying and verify), or a first reply that needed no payment (wallet or promo covered
+            // it). A zero-amount order the lab hasn't confirmed yet is pending like any other: the
+            // pending page, no success toast, and the key kept so a retry gets this booking back.
+            // The server cleared the cart already.
+            if (status || amount === 0) {
                 await settlePaid(bookingId, status);
-                return;
-            }
-
-            if (status === 'confirmed' || amount === 0) {
-                forgetKeys();
-                toast.success('Order placed successfully!');
-                await refreshCart();
-                router.push(`/thank-you?bookingId=${bookingId}`);
                 return;
             }
 

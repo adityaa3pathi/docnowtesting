@@ -223,6 +223,20 @@ describe('camp checkout: idempotency key', () => {
         expect(lastKey()).not.toBe(first);
     });
 
+    it('keeps the key when the free registration is still pending, with the pending toast and no success claim', async () => {
+        serve(() => ({ data: { bookingId: 'bk-0', status: 'payment_received_booking_pending', amount: 0 } }));
+        await open();
+        await pay();
+        expect(m.push).toHaveBeenCalledWith('/profile?tab=bookings');
+        expect(m.toastSuccess).toHaveBeenCalledWith('Payment received. We are confirming your registration; check My Bookings shortly.', { duration: 8000 });
+        expect(m.toastSuccess).not.toHaveBeenCalledWith('Registration confirmed!');
+        expect(Razorpay).not.toHaveBeenCalled();
+        const first = lastKey();
+        await open();
+        await pay();
+        expect(lastKey()).toBe(first);
+    });
+
     it.each(['confirmed', 'refunded_due_to_partner_error', 'payment_received_booking_pending'])('forgets the key once paid (verify says %s)', async (status) => {
         serve(() => ({ data: ORDER }), () => ({ data: { status } }));
         await open();
