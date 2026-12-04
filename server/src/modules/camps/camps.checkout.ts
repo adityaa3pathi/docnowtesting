@@ -46,7 +46,10 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
 
     try {
         // 0. Idempotency: the same key and the same registration get the booking already made.
-        const hash = requestHash({ campId, patientId, dob, promoCode: promoCode ?? null, useWallet: Boolean(useWallet) });
+        // What is bought: the camp, for whom, with which promo and wallet. Not the date of birth: it
+        // only updates the person's record, and the website's key (camps/[id]/page.tsx) does not
+        // change with it, so a corrected DOB on retry must get the same booking, not a 409.
+        const hash = requestHash({ campId, patientId, promoCode: promoCode ?? null, useWallet: Boolean(useWallet) });
         const replayOrConflict = async () => {
             const found = await findReplay(prisma, userId, idempotencyKey!, hash);
             if (found.kind === 'conflict') return res.status(found.status).json(found.body);

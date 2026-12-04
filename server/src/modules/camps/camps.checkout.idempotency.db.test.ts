@@ -67,6 +67,15 @@ describeDb('camp checkout idempotency (real Postgres)', () => {
         expect(m.orderCreate).toHaveBeenCalledTimes(1);
     });
 
+    it('returns the same booking when only the date of birth changed (the website keeps its key then)', async () => {
+        const r = await registrant();
+        const k = key();
+        const first = await checkout(r.token, { patientId: r.patient.id }, k);
+        const again = await checkout(r.token, { patientId: r.patient.id, dob: '1991-02-02' }, k);
+        expect(again.status).toBe(200);
+        expect(again.body).toMatchObject({ bookingId: first.body.bookingId, idempotent: true });
+    });
+
     it('refuses the same key for another person (409)', async () => {
         const r = await registrant();
         const other = await makePatient(r.user.id);
