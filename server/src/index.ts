@@ -50,6 +50,7 @@ import { mountSupportProxy, supportTarget } from './supportProxy';
 import { trustProxySetting } from './utils/trustProxy';
 import { requireFeature } from './middleware/requireFeature';
 import { featureAdminRoutes, featureRoutes } from './routes/features';
+import appConfigRoutes from './routes/appConfig';
 
 const app = express();
 // Without this every visitor is the Nginx address: one shared rate limit, useless consent IPs.
@@ -157,6 +158,7 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/camps', campPublicRoutes);
 app.use('/api/features', featureRoutes);
+app.use('/api/app-config', appConfigRoutes);
 app.use('/api/admin/features', featureAdminRoutes);
 
 // ── Dark-launched features (services/featureFlags.ts) ──
