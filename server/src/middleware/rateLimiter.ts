@@ -50,13 +50,22 @@ if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) 
     console.warn("⚠️ UPSTASH_REDIS_REST_URL missing. Using local memory for rate limiting (NOT production safe for multi-instance!).");
 }
 
+export interface RateLimiterOptions {
+    /**
+     * What to count requests against, instead of the caller (user id, else IP); e.g. the mobile number
+     * a sign-in is for, so the limit holds across IPs. Returning undefined skips this limiter: the
+     * route then rejects the request itself (e.g. a missing number).
+     */
+    key?: (req: Request) => string | undefined;
+}
+
 /**
  * Creates a rate limiter middleware backed by Redis distributed sliding window.
  * @param points  Max requests allowed in the window
  * @param durationSec  Window duration in seconds
  * @param keyPrefix  Prefix for rate limit keys
  */
-export function rateLimiter(points: number, durationSec: number, keyPrefix: string = 'rl') {
+export function rateLimiter(points: number, durationSec: number, keyPrefix: string = 'rl', options: RateLimiterOptions = {}) {
     // If Redis is configured, prepare Upstash limiter
     let upstashLimiter: Ratelimit | null = null;
     if (redisClient) {
@@ -76,7 +85,9 @@ export function rateLimiter(points: number, durationSec: number, keyPrefix: stri
         // req.ip honours "trust proxy"; reading X-Forwarded-For directly would let callers pick their key.
         const ip = req.ip || req.socket?.remoteAddress;
         
-        const identifier = (req as any).userId || ip || 'anonymous';
+        const custom = options.key ? options.key(req) : undefined;
+        if (options.key && custom === undefined) return next();
+        const identifier = custom ?? ((req as any).userId || ip || 'anonymous');
         const key = `${keyPrefix}:${identifier}`;
 
         if (upstashLimiter && isRedisHealthy()) {
