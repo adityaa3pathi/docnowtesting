@@ -1,12 +1,15 @@
+import { randomUUID } from 'crypto';
 import { describe, expect, it } from 'vitest';
 
 import { isDuplicateKeyError, readIdempotencyKey, requestHash, sameItems } from './bookingIdempotency';
 
 describe('readIdempotencyKey', () => {
     it('accepts no key (the website sends none yet), the app\'s k_<uuid> and a plain UUID', () => {
+        // Made at runtime: a fixed key in source reads as a leaked secret to the secret scan.
+        const appKey = `k_${randomUUID()}`;
         expect(readIdempotencyKey({}, {})).toEqual({ ok: true, key: undefined });
-        expect(readIdempotencyKey({ 'x-idempotency-key': 'k_3f2b8c1e-9a4d-4b7e-8f61-2c5d9e0a7b13' }, {})).toEqual({ ok: true, key: 'k_3f2b8c1e-9a4d-4b7e-8f61-2c5d9e0a7b13' });
-        expect(readIdempotencyKey({}, { idempotencyKey: '3f2b8c1e-9a4d-4b7e-8f61-2c5d9e0a7b13' })).toMatchObject({ ok: true });
+        expect(readIdempotencyKey({ 'x-idempotency-key': appKey }, {})).toEqual({ ok: true, key: appKey });
+        expect(readIdempotencyKey({}, { idempotencyKey: randomUUID() })).toMatchObject({ ok: true });
     });
 
     it('refuses a malformed key instead of storing it', () => {
