@@ -45,9 +45,9 @@ router.get('/products', async (req: Request, res: Response) => {
 
     try {
         const payload = await getOrSetJsonCache(cacheKey, search ? 120 : 300, async () => {
-            const candidateLimit = search
-                ? Math.min(500, Math.max(100, skip + limitNum))
-                : limitNum;
+            // Search ranks in memory, so fetch the full candidate set: category matches add rows that
+            // must not crowd name matches out of an alphabetical cut.
+            const candidateLimit = search ? 500 : limitNum;
             const querySkip = search ? 0 : skip;
 
             const [items, totalCount] = await Promise.all([
@@ -85,7 +85,7 @@ router.get('/products', async (req: Request, res: Response) => {
                 reportTime: item.reportTime,
                 price: item.discountedPrice ?? item.displayPrice,
                 mrp: item.discountedPrice ? item.displayPrice : null,
-                categories: item.categories.map(({ category: { id, name, slug } }) => ({ id, name, slug })),
+                categories: item.categories.filter(({ category }) => category.isActive).map(({ category: { id, name, slug } }) => ({ id, name, slug })),
                 detailsSummary: buildDetailsSummary(item),
             }));
 

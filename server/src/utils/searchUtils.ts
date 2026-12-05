@@ -80,10 +80,13 @@ export function buildCatalogSearchWhere(search: string, opts: { categories?: boo
     if (trimmed.length > 0) {
         conditions.push({ name: { contains: trimmed, mode: 'insensitive' } });
         conditions.push({ purpose: { contains: trimmed, mode: 'insensitive' } });
-        // Customer search: also items in an active category whose name matches ("Full Body" finds the
-        // "Full Body Checkups" packages even though no package name says "full body").
-        if (opts.categories) {
-            conditions.push({ categories: { some: { category: { isActive: true, name: { contains: trimmed, mode: 'insensitive' } } } } });
+        // Customer search: also items in an active category whose name holds every word of the query
+        // ("Full Body" finds the "Full Body Checkups" packages though no package name says it).
+        const words = categoryQueryWords(trimmed);
+        if (opts.categories && words.length) {
+            conditions.push({
+                categories: { some: { category: { isActive: true, AND: words.map((w) => ({ name: { contains: w, mode: 'insensitive' } })) } } },
+            });
         }
     }
 
@@ -163,12 +166,22 @@ export interface SearchCandidate {
     name: string;
     purpose?: string | null;
     description?: string | null;
-    /** The item's categories, as the catalog query includes them. Inactive ones never count. */
+    /** The item's categories, as the catalog query includes them. Only isActive === true counts. */
     categories?: { category: { name: string; isActive?: boolean } }[];
 }
 
-/** Score for an item filed under a category the query names: below a direct name match, above a description-only one. */
-export const CATEGORY_MATCH_SCORE = 65;
+/** The query's words for category matching; none for queries under 3 letters, so "d" or "hb" never pull in whole categories. */
+export function categoryQueryWords(query: string): string[] {
+    if (normalizeSearchTerm(query).length < 3) return [];
+    return query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** Same rule as the database condition in buildCatalogSearchWhere: every query word appears in the category name. */
+export function categoryMatches(query: string, categoryName: string): boolean {
+    const words = categoryQueryWords(query);
+    const name = categoryName.toLowerCase();
+    return words.length > 0 && words.every((w) => name.includes(w));
+}
 
 /**
  * Field weights adhering to e-commerce and healthcare industry ranking standards:
@@ -183,12 +196,6 @@ export function multiFieldFuzzyScore(
     if (!query || !candidate?.name) return 0;
 
     const nameScore = fuzzyScore(query, candidate.name);
-    const inCategory = (candidate.categories ?? []).some(({ category }) => category.isActive !== false && fuzzyScore(query, category.name) >= 70);
-    const best = multiFieldScore(query, candidate, nameScore);
-    return inCategory ? Math.max(best, CATEGORY_MATCH_SCORE) : best;
-}
-
-function multiFieldScore(query: string, candidate: SearchCandidate, nameScore: number): number {
     // Primary descriptive text is curated `purpose`, fallback to `description`
     const descText = candidate.purpose || candidate.description || null;
     const descScore = descText ? fuzzyScore(query, descText) : 0;
@@ -210,6 +217,16 @@ function multiFieldScore(query: string, candidate: SearchCandidate, nameScore: n
 }
 
 /**
+ * Which band a result sorts in: 2 when its name clearly matches (exact, prefix, contains or every word,
+ * fuzzyScore 60+), 1 when it sits in an active category the query names, 0 otherwise (partial or typo
+ * name matches, description-only matches). Within a band, the usual relevance score decides.
+ */
+export function searchTier(query: string, candidate: SearchCandidate): number {
+    if (fuzzyScore(query, candidate.name) >= 60) return 2;
+    return (candidate.categories ?? []).some(({ category }) => category.isActive === true && categoryMatches(query, category.name)) ? 1 : 0;
+}
+
+/**
  * Sort results by fuzzy relevance score (descending).
  * Uses multi-field weighted scoring across product title and description/purpose.
  * Items with score 0 are kept at the end in their original order.
@@ -220,12 +237,9 @@ export function rankSearchResults<T extends SearchCandidate>(
 ): T[] {
     if (!query || !query.trim() || results.length === 0) return results;
 
-    return [...results].sort((a, b) => {
-        const scoreA = multiFieldFuzzyScore(query, a);
-        const scoreB = multiFieldFuzzyScore(query, b);
-        // Higher score first; if tied, preserve original order
-        return scoreB - scoreA;
-    });
+    const keyed = results.map((item) => ({ item, tier: searchTier(query, item), score: multiFieldFuzzyScore(query, item) }));
+    // Higher band first, then higher score; if tied, preserve original order
+    return keyed.sort((a, b) => b.tier - a.tier || b.score - a.score).map(({ item }) => item);
 }
 
 // ─── Internal Helpers ───────────────────────────────────────────────────────

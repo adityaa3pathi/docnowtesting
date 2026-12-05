@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
     buildCatalogSearchWhere,
+    categoryMatches,
     fuzzyScore,
     multiFieldFuzzyScore,
     normalizePurposeForSearch,
     normalizeSearchTerm,
     rankSearchResults,
+    searchTier,
 } from './searchUtils';
 
 describe('searchUtils', () => {
@@ -121,8 +123,27 @@ describe('searchUtils', () => {
         expect(JSON.stringify(plain)).not.toContain('categories');
         const customer = buildCatalogSearchWhere('Full Body', { categories: true });
         expect(customer.OR).toContainEqual({
-            categories: { some: { category: { isActive: true, name: { contains: 'Full Body', mode: 'insensitive' } } } },
+            categories: { some: { category: { isActive: true, AND: [{ name: { contains: 'full', mode: 'insensitive' } }, { name: { contains: 'body', mode: 'insensitive' } }] } } },
         });
+        // Under 3 letters, no category condition at all.
+        expect(JSON.stringify(buildCatalogSearchWhere('hb', { categories: true }))).not.toContain('categories');
+    });
+
+    it('matches categories by words, the same way in the database condition and the ranking', () => {
+        expect(categoryMatches('full-body', 'Full Body Checkups')).toBe(true);
+        expect(categoryMatches('body full', 'Full Body Checkups')).toBe(true);
+        expect(categoryMatches('diabetes', 'Diabetes')).toBe(true);
+        expect(categoryMatches('d', 'Diabetes')).toBe(false);
+        expect(categoryMatches('thyroid', 'Diabetes')).toBe(false);
+    });
+
+    it('never ranks a category-only hit above a product whose own name matches', () => {
+        const fullBody = { category: { name: 'Full Body Checkups', isActive: true } };
+        const ranked = rankSearchResults([
+            { id: 'pkg', name: 'DocNow Regular Health Package', categories: [fullBody] },
+            { id: 'named', name: 'Full Body Advanced' },
+        ], 'body full');
+        expect(ranked.map((r) => r.id)).toEqual(['named', 'pkg']);
     });
 
     it('ranks items in a matching category above description-only matches, below direct name matches', () => {
@@ -142,9 +163,12 @@ describe('searchUtils', () => {
         expect(rankSearchResults(sugar, 'Diabetes')[0].id).toBe('hba1c');
     });
 
-    it('ignores inactive categories when ranking', () => {
-        const hidden = { category: { name: 'Full Body Checkups', isActive: false } };
-        expect(multiFieldFuzzyScore('Full Body', { name: 'DocNow Regular Health Package', categories: [hidden] })).toBe(0);
-        expect(multiFieldFuzzyScore('Full Body', { name: 'DocNow Regular Health Package', categories: [{ category: { name: 'Full Body Checkups' } }] })).toBe(65);
+    it('ignores inactive categories, and categories without isActive, when ranking', () => {
+        const pkg = (category: { name: string; isActive?: boolean }) => ({ id: 'pkg', name: 'DocNow Regular Health Package', categories: [{ category }] });
+        const other = { id: 'other', name: 'Kidney Panel', purpose: 'Full body screening of kidney markers' };
+        expect(searchTier('Full Body', pkg({ name: 'Full Body Checkups', isActive: false }))).toBe(0);
+        expect(searchTier('Full Body', pkg({ name: 'Full Body Checkups' }))).toBe(0);
+        expect(searchTier('Full Body', pkg({ name: 'Full Body Checkups', isActive: true }))).toBe(1);
+        expect(rankSearchResults([other, pkg({ name: 'Full Body Checkups', isActive: true })], 'Full Body')[0].id).toBe('pkg');
     });
 });
