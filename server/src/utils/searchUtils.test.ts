@@ -134,6 +134,9 @@ describe('searchUtils', () => {
         expect(categoryMatches('body full', 'Full Body Checkups')).toBe(true);
         expect(categoryMatches('diabetes', 'Diabetes')).toBe(true);
         expect(categoryMatches('d', 'Diabetes')).toBe(false);
+        expect(categoryMatches('a b c', 'Cardiac Biomarkers')).toBe(false);
+        expect(categoryMatches("women's health", "Women's Health")).toBe(true);
+        expect(categoryMatches('vitamin d', 'Vitamins & Iron')).toBe(true);
         expect(categoryMatches('thyroid', 'Diabetes')).toBe(false);
     });
 

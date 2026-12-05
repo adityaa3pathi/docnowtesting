@@ -170,10 +170,13 @@ export interface SearchCandidate {
     categories?: { category: { name: string; isActive?: boolean } }[];
 }
 
-/** The query's words for category matching; none for queries under 3 letters, so "d" or "hb" never pull in whole categories. */
+/**
+ * The query's words for category matching: split on anything that is not a letter or digit, words under
+ * 3 letters dropped. So "d", "hb" or "a b c" never pull in whole categories, "vitamin d" matches on
+ * "vitamin", and "women's health" on "women" + "health", which the database can match as plain substrings.
+ */
 export function categoryQueryWords(query: string): string[] {
-    if (normalizeSearchTerm(query).length < 3) return [];
-    return query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    return query.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
 }
 
 /** Same rule as the database condition in buildCatalogSearchWhere: every query word appears in the category name. */

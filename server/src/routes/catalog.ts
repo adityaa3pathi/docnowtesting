@@ -18,7 +18,7 @@ router.get('/products', async (req: Request, res: Response) => {
     const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
     const limitNum = Math.min(50, Math.max(1, parseInt(limit as string, 10) || 12));
     const skip = (pageNum - 1) * limitNum;
-    const cacheKey = `catalog:products:v3:${hashCacheValue({
+    const cacheKey = `catalog:products:v4:${hashCacheValue({
         type,
         search,
         category,
@@ -45,9 +45,11 @@ router.get('/products', async (req: Request, res: Response) => {
 
     try {
         const payload = await getOrSetJsonCache(cacheKey, search ? 120 : 300, async () => {
-            // Search ranks in memory, so fetch the full candidate set: category matches add rows that
-            // must not crowd name matches out of an alphabetical cut.
-            const candidateLimit = search ? 500 : limitNum;
+            // Search ranks in memory over at most this many rows (ordered by name). Category matches
+            // widen the set; with categories of a few items each that stays well inside the cap.
+            const candidateLimit = search
+                ? Math.min(500, Math.max(100, skip + limitNum))
+                : limitNum;
             const querySkip = search ? 0 : skip;
 
             const [items, totalCount] = await Promise.all([
