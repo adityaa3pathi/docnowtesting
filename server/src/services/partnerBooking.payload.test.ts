@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const m = vi.hoisted(() => ({ createBooking: vi.fn() }));
+const m = vi.hoisted(() => ({ createBooking: vi.fn(), address: {} as Record<string, unknown> }));
 
 vi.mock('../db', () => ({
     prisma: {
         user: { findUnique: async () => ({ id: 'u1', name: 'Asha', mobile: '7000000001', email: null, gender: 'F' }) },
-        address: { findUnique: async () => ({ id: 'a1', line1: '12 Test Road', city: 'Jaipur', pincode: '302001', lat: '26.9', long: '75.7' }), update: () => ({ catch: () => undefined }) },
+        address: { findUnique: async () => ({ id: 'a1', line1: '12 Test Road', city: 'Jaipur', pincode: '302001', lat: '26.9', long: '75.7', ...m.address }), update: () => ({ catch: () => undefined }) },
         patient: { findUnique: async () => null },
     },
 }));
@@ -22,6 +22,7 @@ const booking = (over: object) => ({ id: 'b1', addressId: 'a1', partnerSlotId: '
 
 beforeEach(() => {
     m.createBooking.mockReset().mockResolvedValue({ status: true, booking_id: 'HB1' });
+    m.address = {};
 });
 
 const sentPayload = () => m.createBooking.mock.calls[0][0];
@@ -40,5 +41,18 @@ describe('what the Healthians payload says about payment', () => {
     it('treats a booking with no payment method as prepaid', async () => {
         await createHealthiansBooking(booking({}), 'u1');
         expect(sentPayload().payment_option).toBe('prepaid');
+    });
+});
+
+describe('what the Healthians payload says about the address', () => {
+    it('sends line1 as the address and the saved landmark', async () => {
+        m.address = { line1: 'Flat 302, Shanti Apartments', house: 'Flat 302', street: 'Shanti Apartments', landmark: 'Near City Mall' };
+        await createHealthiansBooking(booking({}), 'u1');
+        expect(sentPayload()).toMatchObject({ address: 'Flat 302, Shanti Apartments', sub_locality: 'Flat 302, Shanti Apartments', landmark: 'Near City Mall', zipcode: '302001' });
+    });
+
+    it('sends an empty landmark for an address saved before landmarks existed', async () => {
+        await createHealthiansBooking(booking({}), 'u1');
+        expect(sentPayload()).toMatchObject({ address: '12 Test Road', landmark: '' });
     });
 });

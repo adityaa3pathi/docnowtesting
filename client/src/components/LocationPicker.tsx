@@ -10,6 +10,7 @@ import {
 } from '@vis.gl/react-google-maps';
 import { MapPin, Navigation, Search, Loader2, CheckCircle2, XCircle } from 'lucide-react';
 import api from '@/lib/api';
+import { cityFromComponents } from '@/lib/addressDetails';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -320,16 +321,9 @@ function LocationPickerInner({
     // Extract city + pincode from address components
     const extractAddressComponents = useCallback(
         (components?: google.maps.GeocoderAddressComponent[], formatted?: string | null) => {
-            let foundCity = '';
-            let foundPincode = '';
-
-            if (components) {
-                for (const c of components) {
-                    if (c.types.includes('locality')) foundCity = c.long_name;
-                    else if (c.types.includes('administrative_area_level_2') && !foundCity) foundCity = c.long_name;
-                    if (c.types.includes('postal_code')) foundPincode = c.long_name;
-                }
-            }
+            // City: locality → postal_town → district, never a "… Division" (same rule as the server).
+            const foundCity = cityFromComponents(components);
+            const foundPincode = components?.find((c) => c.types.includes('postal_code'))?.long_name ?? '';
 
             setCity(foundCity);
             setPincode(foundPincode);

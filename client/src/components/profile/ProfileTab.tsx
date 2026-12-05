@@ -7,6 +7,8 @@ import api from '@/lib/api';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button, Input } from '@/components/ui';
 import LocationPicker, { LocationResult } from '@/components/LocationPicker';
+import { AddressDetailsFields } from '@/components/address/AddressDetailsFields';
+import { addressPayload, addressTitle, detailsError, EMPTY_DETAILS } from '@/lib/addressDetails';
 
 export interface UserProfile {
     id: string;
@@ -25,6 +27,8 @@ export interface Address {
     pincode: string;
     lat?: string | null;
     long?: string | null;
+    label?: string | null;
+    landmark?: string | null;
 }
 
 export function ProfileTab() {
@@ -36,7 +40,8 @@ export function ProfileTab() {
     const [addressDialogOpen, setAddressDialogOpen] = useState(false);
     const [addressStep, setAddressStep] = useState<'map' | 'details'>('map');
     const [pickedLocation, setPickedLocation] = useState<LocationResult | null>(null);
-    const [addressLine1, setAddressLine1] = useState('');
+    const [addressDetails, setAddressDetails] = useState(EMPTY_DETAILS);
+    const [addressProblem, setAddressProblem] = useState<string | null>(null);
     const [addressSaving, setAddressSaving] = useState(false);
 
     const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
@@ -112,15 +117,12 @@ export function ProfileTab() {
 
     const handleAddAddress = async () => {
         if (!pickedLocation) return;
+        const problem = detailsError(addressDetails);
+        setAddressProblem(problem);
+        if (problem) return;
         try {
             setAddressSaving(true);
-            await api.post('/profile/addresses', {
-                line1: addressLine1.trim() || pickedLocation.formattedAddress,
-                city: pickedLocation.city,
-                pincode: pickedLocation.pincode,
-                lat: pickedLocation.lat,
-                long: pickedLocation.lng,
-            });
+            await api.post('/profile/addresses', addressPayload(addressDetails, pickedLocation));
             await fetchAddresses();
             handleCloseAddressDialog();
         } catch (error: any) {
@@ -134,7 +136,8 @@ export function ProfileTab() {
         setAddressDialogOpen(false);
         setAddressStep('map');
         setPickedLocation(null);
-        setAddressLine1('');
+        setAddressDetails(EMPTY_DETAILS);
+        setAddressProblem(null);
     };
 
     const handleDeleteAddress = async (id: string) => {
@@ -268,8 +271,9 @@ export function ProfileTab() {
                 {addresses.map((addr) => (
                     <div key={addr.id} className="p-4 border border-gray-200 rounded-lg flex justify-between items-start">
                         <div>
-                            <div className="font-semibold flex items-center gap-2"><MapPin className="w-4 h-4 text-gray-400" /> {addr.city}</div>
-                            <p className="text-gray-600 text-sm mt-1">{addr.line1} - {addr.pincode}</p>
+                            <div className="font-semibold flex items-center gap-2"><MapPin className="w-4 h-4 text-gray-400" /> {addressTitle(addr)}</div>
+                            <p className="text-gray-600 text-sm mt-1">{addr.line1}, {addr.city} - {addr.pincode}</p>
+                            {addr.landmark && <p className="text-gray-400 text-xs mt-0.5">Near: {addr.landmark}</p>}
                         </div>
                         <button onClick={() => handleDeleteAddress(addr.id)} className="text-red-500 text-sm font-medium flex items-center gap-1">
                             <Trash2 className="w-4 h-4" /> Delete
@@ -313,16 +317,7 @@ export function ProfileTab() {
                                     </div>
                                 </div>
                             </div>
-                            <div>
-                                <label className="block text-sm font-medium mb-1">House / Flat / Building Details</label>
-                                <Input
-                                    value={addressLine1}
-                                    onChange={(e) => setAddressLine1(e.target.value)}
-                                    placeholder="e.g. B-204, Tower 3, Green Apartments"
-                                    autoFocus
-                                />
-                                <p className="text-xs text-gray-400 mt-1">Add specific details to help the phlebotomist find you</p>
-                            </div>
+                            <AddressDetailsFields value={addressDetails} onChange={(next) => { setAddressDetails(next); setAddressProblem(null); }} error={addressProblem} />
                             <div className="flex gap-2">
                                 <Button variant="outline" onClick={() => setAddressStep('map')} className="flex-1">← Change Location</Button>
                                 <Button onClick={handleAddAddress} disabled={addressSaving} className="flex-1">

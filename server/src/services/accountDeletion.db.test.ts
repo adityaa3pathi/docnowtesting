@@ -40,7 +40,7 @@ describeDb('DELETE /api/profile', () => {
         const mobile = user.mobile;
         await testDb.pushToken.create({ data: { userId: user.id, token: `ExponentPushToken[del-${user.id.slice(0, 8)}]`, platform: 'ios' } });
         await testDb.session.create({ data: { userId: user.id, refreshTokenHash: `hash-${user.id}`, familyId: user.id, expiresAt: new Date(Date.now() + 86_400_000), clientType: 'mobile' } });
-        await testDb.address.create({ data: { userId: user.id, line1: '12 MG Road', city: 'Bengaluru', pincode: '560001', lat: '12.9', long: '77.6' } });
+        await testDb.address.create({ data: { userId: user.id, line1: '12 MG Road', city: 'Bengaluru', pincode: '560001', lat: '12.9', long: '77.6', label: 'Home', house: '12', street: 'MG Road', landmark: 'Near Metro', formattedAddress: 'MG Road, Bengaluru, Karnataka 560001, India' } });
         const unused = await makePatient(user.id);
         await expect(me(user)).resolves.toMatchObject({ status: 200 });
 
@@ -54,7 +54,7 @@ describeDb('DELETE /api/profile', () => {
         expect(after).toMatchObject({ name: null, email: null, mobile: svc.deletedMobile(user.id), status: 'BLOCKED', tokenVersion: user.tokenVersion + 1 });
         expect(after.deletedAt).not.toBeNull();
         expect(await testDb.user.findUnique({ where: { mobile } })).toBeNull();
-        expect(await testDb.address.findFirstOrThrow({ where: { userId: user.id } })).toMatchObject({ isDeleted: true, lat: null, long: null });
+        expect(await testDb.address.findFirstOrThrow({ where: { userId: user.id } })).toMatchObject({ isDeleted: true, lat: null, long: null, label: null, house: null, street: null, landmark: null, formattedAddress: null });
         expect(await testDb.patient.findUnique({ where: { id: unused.id } })).toBeNull();
 
         // The old access token no longer works, and a second delete finds nothing.

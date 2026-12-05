@@ -11,6 +11,7 @@ import { cancelGlobalBookingAsManager, cancelManagerOrder, PARTNER_CANCELABLE_ST
 import { generateReferralCode } from '../utils/referralService';
 import { getClientIP } from '../utils/adminHelpers';
 import { getGeodataFromPincode, getGeodataFromAddress } from '../utils/geocoding';
+import { addressDetailsSchema, composeLine1 } from '../utils/addressDetails';
 import { listCallbacks, updateCallbackStatus } from '../controllers/admin/callbacks';
 import { listCorporateInquiries, updateCorporateInquiryStatus } from '../controllers/admin/corporateInquiries';
 import { listAbandonedCarts } from '../controllers/admin/abandonedCarts';
@@ -503,12 +504,31 @@ router.put('/users/:userId/patients/:id', ...mgr, async (req: AuthRequest, res: 
 // ============================================
 
 const addressSchema = z.object({
-    line1:   z.string().min(3),
+    line1:   z.string().trim().min(1, 'Add the house or address line'),
     city:    z.string().min(1),
     pincode: z.string().regex(/^\d{6}$/, 'Pincode must be 6 digits'),
     lat:     z.string().optional(),
     long:    z.string().optional(),
 });
+
+/** line1 is built from house + street when those are sent (older readers show line1). */
+function withComposedLine1(body: Record<string, unknown>, existing?: { city: string; pincode: string; house: string | null; street: string | null; formattedAddress: string | null }) {
+    const parsed = addressDetailsSchema.safeParse(body);
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Invalid address details');
+    const details = parsed.data;
+    if (details.house === undefined && details.street === undefined && details.formattedAddress === undefined) {
+        // An edit of line1 alone: the old parts no longer describe it (see the customer route).
+        const line1 = typeof body.line1 === 'string' ? body.line1.trim() : '';
+        if (existing && line1) return { body, details: { ...details, house: line1, street: null, formattedAddress: null } };
+        return { body, details };
+    }
+    const pick = <K extends 'house' | 'street' | 'formattedAddress'>(k: K) => (details[k] !== undefined ? details[k] : existing?.[k]);
+    const line1 = composeLine1({
+        house: pick('house'), street: pick('street'), formattedAddress: pick('formattedAddress'),
+        city: (body.city as string | undefined) ?? existing?.city, pincode: (body.pincode as string | undefined) ?? existing?.pincode,
+    });
+    return { body: line1 ? { ...body, line1 } : body, details };
+}
 
 // List (exclude soft-deleted)
 router.get('/users/:userId/addresses', ...mgr, async (req: AuthRequest, res: Response) => {
@@ -527,7 +547,8 @@ router.get('/users/:userId/addresses', ...mgr, async (req: AuthRequest, res: Res
 router.post('/users/:userId/addresses', ...mgr, async (req: AuthRequest, res: Response) => {
     const userId = req.params.userId as string;
     try {
-        const validated = addressSchema.parse(req.body);
+        const { body, details } = withComposedLine1(req.body);
+        const validated = addressSchema.parse(body);
         
         // Auto-geocode if lat/long not provided
         let lat = validated.lat;
@@ -542,7 +563,7 @@ router.post('/users/:userId/addresses', ...mgr, async (req: AuthRequest, res: Re
         }
         
         const address = await prisma.address.create({
-            data: { ...validated, lat: lat || null, long: long || null, userId }
+            data: { ...validated, ...details, lat: lat || null, long: long || null, userId }
         });
         res.status(201).json(address);
     } catch (error: any) {
@@ -555,10 +576,13 @@ router.put('/users/:userId/addresses/:id', ...mgr, async (req: AuthRequest, res:
     const userId = req.params.userId as string;
     const id = req.params.id as string;
     try {
-        const validated = addressSchema.partial().parse(req.body);
+        const existing = await prisma.address.findFirst({ where: { id, userId, isDeleted: false } });
+        if (!existing) return res.status(404).json({ error: 'Address not found' });
+        const { body, details } = withComposedLine1(req.body, existing);
+        const validated = addressSchema.partial().parse(body);
         const address = await prisma.address.update({
             where: { id, userId },
-            data: validated
+            data: { ...validated, ...details }
         });
         res.json(address);
     } catch (error: any) {
