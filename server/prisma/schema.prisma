@@ -224,16 +224,22 @@ model Patient {
 }
 
 model Address {
-  id        String    @id @default(uuid())
-  userId    String
-  line1     String
-  city      String
-  pincode   String
-  lat       String?
-  long      String?
-  isDeleted Boolean   @default(false)
-  user      User      @relation(fields: [userId], references: [id])
-  bookings  Booking[]
+  id               String    @id @default(uuid())
+  userId           String
+  line1            String
+  city             String
+  pincode          String
+  lat              String?
+  long             String?
+  isDeleted        Boolean   @default(false)
+  /// Address S3 details (all optional; line1 stays filled for older readers).
+  label            String? /// "Home" | "Work" | "Other" (checked by the routes)
+  house            String? /// house / flat / floor
+  street           String? /// building / street / area
+  landmark         String?
+  formattedAddress String? /// the map pin's address from Google
+  user             User      @relation(fields: [userId], references: [id])
+  bookings         Booking[]
 }
 
 model Booking {

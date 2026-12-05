@@ -28,18 +28,9 @@ export async function getGeodataFromPincode(pincode: string): Promise<Geodata | 
             const location = result.geometry.location;
 
             // Extract city from address components
-            let city = '';
             const addressComponents = result.address_components || [];
 
-            // Try to find locality or administrative_area_level_2 (district/city)
-            for (const component of addressComponents) {
-                if (component.types.includes('locality')) {
-                    city = component.long_name;
-                    break;
-                } else if (component.types.includes('administrative_area_level_2')) {
-                    city = component.long_name;
-                }
-            }
+            let city = cityFromComponents(addressComponents).city ?? '';
 
             // Fallback to formatted_address if no city found
             if (!city && result.formatted_address) {
@@ -81,19 +72,8 @@ export async function getGeodataFromAddress(fullAddress: string): Promise<Geodat
             const result = response.data.results[0];
             const location = result.geometry.location;
 
-            let city = '';
-            let pincode = '';
             const addressComponents = result.address_components || [];
-
-            for (const component of addressComponents) {
-                if (component.types.includes('locality')) {
-                    city = component.long_name;
-                } else if (component.types.includes('administrative_area_level_2') && !city) {
-                    city = component.long_name;
-                } else if (component.types.includes('postal_code')) {
-                    pincode = component.long_name;
-                }
-            }
+            let city = cityFromComponents(addressComponents).city ?? '';
 
             if (!city && result.formatted_address) {
                 const parts = result.formatted_address.split(',');
@@ -119,11 +99,19 @@ export type PincodeCityResult = { city: string | null; district: string | null; 
 
 type GoogleComponent = { long_name: string; types: string[] };
 
-/** City rule shared with the web's LocationPicker: `locality`, else `administrative_area_level_2`. */
+/** Google's level 2 in India is often a revenue division ("Jhansi Division"); drop that suffix. */
+const withoutDivision = (name: string | null) => name?.replace(/\s+(Division|District)$/i, '').trim() || null;
+
+/**
+ * City rule shared with the web's LocationPicker and the app's pin names: `locality`, else `postal_town`,
+ * else the district (`administrative_area_level_3`), else `administrative_area_level_2`. Google files
+ * Indian divisions ("Jhansi Division") under level 2 and districts ("Jhansi") under level 3, so level 2
+ * is the last resort and loses a " Division" / " District" suffix.
+ */
 export function cityFromComponents(components: GoogleComponent[]): { city: string | null; district: string | null; state: string | null } {
     const of = (type: string) => components.find((c) => c.types.includes(type))?.long_name ?? null;
-    const district = of('administrative_area_level_3') ?? of('administrative_area_level_2');
-    return { city: of('locality') ?? of('administrative_area_level_2'), district, state: of('administrative_area_level_1') };
+    const district = withoutDivision(of('administrative_area_level_3') ?? of('administrative_area_level_2'));
+    return { city: of('locality') ?? of('postal_town') ?? district, district, state: of('administrative_area_level_1') };
 }
 
 /**

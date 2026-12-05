@@ -1,11 +1,13 @@
 import { MapPin, Plus } from 'lucide-react';
-import { Button, Input } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
 import api from '@/lib/api';
 import LocationPicker, { LocationResult } from '@/components/LocationPicker';
 import { Address } from '@/types/cart';
+import { AddressDetailsFields } from '@/components/address/AddressDetailsFields';
+import { addressPayload, addressTitle, detailsError, EMPTY_DETAILS } from '@/lib/addressDetails';
 
 interface AddressSelectorProps {
     addresses: Address[];
@@ -26,7 +28,8 @@ export function AddressSelector({
     // Two-step flow: 1) Pick location on map  2) Add house/flat details
     const [step, setStep] = useState<'map' | 'details'>('map');
     const [pickedLocation, setPickedLocation] = useState<LocationResult | null>(null);
-    const [line1, setLine1] = useState('');
+    const [details, setDetails] = useState(EMPTY_DETAILS);
+    const [detailsProblem, setDetailsProblem] = useState<string | null>(null);
 
     const handleLocationPicked = (location: LocationResult) => {
         setPickedLocation(location);
@@ -35,15 +38,12 @@ export function AddressSelector({
 
     const handleAddAddress = async () => {
         if (!pickedLocation) return;
+        const problem = detailsError(details);
+        setDetailsProblem(problem);
+        if (problem) return;
         try {
             setLoading(true);
-            const res = await api.post('/profile/addresses', {
-                line1: line1.trim() || pickedLocation.formattedAddress,
-                city: pickedLocation.city,
-                pincode: pickedLocation.pincode,
-                lat: pickedLocation.lat,
-                long: pickedLocation.lng,
-            });
+            const res = await api.post('/profile/addresses', addressPayload(details, pickedLocation));
             onAddressAdded(res.data.address.id);
             handleCloseDialog();
         } catch (error: any) {
@@ -57,7 +57,8 @@ export function AddressSelector({
         setAddressDialogOpen(false);
         setStep('map');
         setPickedLocation(null);
-        setLine1('');
+        setDetails(EMPTY_DETAILS);
+        setDetailsProblem(null);
     };
 
     return (
@@ -84,7 +85,7 @@ export function AddressSelector({
                     >
                         {addresses.map((addr) => (
                             <option key={addr.id} value={addr.id}>
-                                {addr.line1}, {addr.city} - {addr.pincode}
+                                {addr.label ? `${addressTitle(addr)} · ` : ''}{addr.line1}, {addr.city} - {addr.pincode}
                             </option>
                         ))}
                     </select>
@@ -130,19 +131,7 @@ export function AddressSelector({
                                 </div>
                             </div>
 
-                            {/* House/Flat/Building details */}
-                            <div>
-                                <label className="block text-sm font-medium mb-1">
-                                    House / Flat / Building Details
-                                </label>
-                                <Input
-                                    value={line1}
-                                    onChange={(e) => setLine1(e.target.value)}
-                                    placeholder="e.g. EWS/2/9, Ashiana Greens, Near Suncity"
-                                    autoFocus
-                                />
-                                <p className="text-xs text-gray-400 mt-1">Add specific details to help the phlebotomist find you</p>
-                            </div>
+                            <AddressDetailsFields value={details} onChange={(next) => { setDetails(next); setDetailsProblem(null); }} error={detailsProblem} />
 
                             <div className="flex gap-2">
                                 <Button variant="outline" onClick={() => setStep('map')} className="flex-1">

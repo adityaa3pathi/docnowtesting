@@ -11,6 +11,11 @@ export interface Address {
     pincode: string;
     lat?: string;
     long?: string;
+    label?: string | null;
+    house?: string | null;
+    street?: string | null;
+    landmark?: string | null;
+    formattedAddress?: string | null;
 }
 
 export interface AppliedPromo {

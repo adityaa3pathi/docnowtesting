@@ -117,7 +117,7 @@ export async function createHealthiansBooking(booking: any, userId: string, slot
         longitude: finalLong,
         address: address.line1,
         zipcode: address.pincode,
-        landmark: '',
+        landmark: address.landmark ?? '',
         // Pay on collection: the collector takes exactly what the customer owes (whole rupees).
         payment_option: booking.paymentMethod === PAY_ON_COLLECTION ? 'cod' : 'prepaid',
         discounted_price: booking.paymentMethod === PAY_ON_COLLECTION ? Math.floor(booking.finalAmount) : booking.totalAmount,

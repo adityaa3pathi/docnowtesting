@@ -2,6 +2,7 @@ import express, { Response } from 'express';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { getGeodataFromPincode, getGeodataFromAddress } from '../utils/geocoding';
 import { prisma } from '../db';
+import { addressDetailsSchema, composeLine1 } from '../utils/addressDetails';
 
 const router = express.Router();
 
@@ -23,11 +24,19 @@ router.get('/', authMiddleware, async (req: AuthRequest, res: Response) => {
 // POST /api/profile/addresses - Add new address
 router.post('/', authMiddleware, async (req: AuthRequest, res: Response) => {
     try {
-        const { line1, city, pincode, lat, long } = req.body;
+        const { city, pincode, lat, long } = req.body;
+        const parsed = addressDetailsSchema.safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid address details' });
+            return;
+        }
+        const details = parsed.data;
+        // Older readers show line1: built from house + street when given, else the line1 sent.
+        const line1 = composeLine1({ ...details, city, pincode }) || (typeof req.body.line1 === 'string' ? req.body.line1.trim() : '');
 
         // Validate required fields
         if (!line1 || !city || !pincode) {
-            res.status(400).json({ error: 'line1, city, and pincode are required' });
+            res.status(400).json({ error: 'line1 (or house), city, and pincode are required' });
             return;
         }
 
@@ -59,7 +68,8 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response) => {
                 city: detectedCity,
                 pincode,
                 lat: finalLat || null,
-                long: finalLong || null
+                long: finalLong || null,
+                ...details
             }
         });
 
@@ -77,7 +87,12 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response) => {
 router.put('/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
     try {
         const id = req.params.id as string;
-        const { line1, city, pincode, lat, long } = req.body;
+        const { city, pincode, lat, long } = req.body;
+        const parsed = addressDetailsSchema.safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid address details' });
+            return;
+        }
 
         // Check ownership
         const existing = await prisma.address.findUnique({
@@ -101,6 +116,13 @@ router.put('/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
             return;
         }
 
+        // Details not sent are kept from the old row; null or '' clears one.
+        const keep = <K extends keyof typeof parsed.data>(k: K) => (parsed.data[k] !== undefined ? parsed.data[k] : existing[k]) ?? null;
+        const details = { label: keep('label'), house: keep('house'), street: keep('street'), landmark: keep('landmark'), formattedAddress: keep('formattedAddress') };
+        const sentLine1 = typeof req.body.line1 === 'string' ? req.body.line1.trim() : '';
+        const changedParts = parsed.data.house !== undefined || parsed.data.street !== undefined || parsed.data.formattedAddress !== undefined;
+        const line1 = (changedParts && composeLine1({ ...details, city: city || existing.city, pincode: finalPincode })) || sentLine1 || existing.line1;
+
         let finalLat = lat !== undefined ? lat : existing.lat;
         let finalLong = long !== undefined ? long : existing.long;
         let finalCity = city || existing.city;
@@ -108,7 +130,7 @@ router.put('/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
         // If pincode changed and no new coordinates provided, refresh geocoding
         if (pincode && pincode !== existing.pincode && (!lat || !long)) {
             // Try full-address geocoding first (more precise), fall back to pincode-only
-            const geodata = await getGeodataFromAddress(`${line1 || existing.line1}, ${city || existing.city} ${pincode}`) || await getGeodataFromPincode(pincode);
+            const geodata = await getGeodataFromAddress(`${line1}, ${city || existing.city} ${pincode}`) || await getGeodataFromPincode(pincode);
             if (geodata) {
                 finalLat = geodata.lat;
                 finalLong = geodata.long;
@@ -126,11 +148,12 @@ router.put('/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
             prisma.address.create({
                 data: {
                     userId: req.userId!,
-                    line1: line1 || existing.line1,
+                    line1,
                     city: finalCity,
                     pincode: finalPincode,
                     lat: finalLat || null,
-                    long: finalLong || null
+                    long: finalLong || null,
+                    ...details
                 }
             })
         ]);

@@ -14,6 +14,8 @@ import LocationPicker, { LocationResult } from '@/components/LocationPicker';
 import { useForm, useFormContext, useFieldArray, FormProvider } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { AddressDetailsFields } from '@/components/address/AddressDetailsFields';
+import { addressPayload, addressTitle, detailsError, EMPTY_DETAILS } from '@/lib/addressDetails';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -49,6 +51,8 @@ interface Address {
     pincode: string;
     lat?: string;
     long?: string;
+    label?: string | null;
+    landmark?: string | null;
 }
 
 interface CatalogItem {
@@ -550,8 +554,10 @@ function StepPatientsAddress({
     const [showAddAddress, setShowAddAddress] = useState(false);
     const [addressStep, setAddressStep] = useState<'map' | 'details'>('map');
     const [pickedLocation, setPickedLocation] = useState<LocationResult | null>(null);
-    const [addressLine1, setAddressLine1] = useState('');
+    const [addressDetails, setAddressDetails] = useState(EMPTY_DETAILS);
+    const [addressProblem, setAddressProblem] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
+    const resetAddressForm = () => { setShowAddAddress(false); setAddressStep('map'); setPickedLocation(null); setAddressDetails(EMPTY_DETAILS); setAddressProblem(null); };
 
     const [pForm, setPForm] = useState({ name: '', relation: '', age: '', gender: 'Male' });
     const canSavePatient = Boolean(pForm.name.trim() && pForm.relation && pForm.age);
@@ -593,20 +599,14 @@ function StepPatientsAddress({
 
     const addAddress = async () => {
         if (!pickedLocation) return;
+        const problem = detailsError(addressDetails);
+        setAddressProblem(problem);
+        if (problem) return;
         setSaving(true);
         try {
-            await api.post(`/manager/users/${user.id}/addresses`, {
-                line1: addressLine1.trim() || pickedLocation.formattedAddress,
-                city: pickedLocation.city,
-                pincode: pickedLocation.pincode,
-                lat: pickedLocation.lat,
-                long: pickedLocation.lng,
-            });
+            await api.post(`/manager/users/${user.id}/addresses`, addressPayload(addressDetails, pickedLocation));
             toast.success('Address added');
-            setShowAddAddress(false);
-            setAddressStep('map');
-            setPickedLocation(null);
-            setAddressLine1('');
+            resetAddressForm();
             await refresh();
         } catch (e: any) { toast.error(e?.response?.data?.error || 'Failed to add address'); }
         finally { setSaving(false); }
@@ -732,11 +732,10 @@ function StepPatientsAddress({
                                         </div>
                                     </div>
                                 </div>
-                                <input value={addressLine1} onChange={e => setAddressLine1(e.target.value)}
-                                    placeholder="House / Flat / Building details" className="input-sm w-full" autoFocus />
+                                <AddressDetailsFields value={addressDetails} onChange={(next) => { setAddressDetails(next); setAddressProblem(null); }} error={addressProblem} />
                                 <div className="flex gap-2 justify-end">
                                     <button onClick={() => setAddressStep('map')} className="btn-ghost text-xs">← Change Location</button>
-                                    <button onClick={() => { setShowAddAddress(false); setAddressStep('map'); setPickedLocation(null); setAddressLine1(''); }} className="btn-ghost text-xs">Cancel</button>
+                                    <button onClick={resetAddressForm} className="btn-ghost text-xs">Cancel</button>
                                     <button onClick={addAddress} disabled={saving || !pickedLocation} className="btn-primary text-xs">
                                         {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Save'}
                                     </button>
@@ -754,8 +753,9 @@ function StepPatientsAddress({
                                 onChange={() => setValue('address', a)}
                                 className="accent-purple-700 mt-0.5" />
                             <div>
+                                {a.label && <p className="text-xs font-semibold text-purple-700">{addressTitle(a)}</p>}
                                 <p className="font-medium text-sm">{a.line1}</p>
-                                <p className="text-xs text-gray-500">{a.city} — {a.pincode}</p>
+                                <p className="text-xs text-gray-500">{a.city} — {a.pincode}{a.landmark ? ` · Near ${a.landmark}` : ''}</p>
                             </div>
                         </label>
                     ))}
