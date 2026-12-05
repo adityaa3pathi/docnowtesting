@@ -65,6 +65,7 @@ export function composeLine1(d: { house?: string | null; street?: string | null;
     const house = d.house?.trim() || null;
     const street = d.street?.trim() || areaOf(d.formattedAddress, d.city, d.pincode);
     const parts = [house, street].filter((p): p is string => !!p);
-    if (parts.length === 2 && same(parts[0], parts[1])) parts.pop();
+    // An older row's whole line1 sits in house; don't repeat an area it already names.
+    if (parts.length === 2 && parts[0].toLowerCase().includes(parts[1].toLowerCase())) parts.pop();
     return parts.join(', ') || null;
 }

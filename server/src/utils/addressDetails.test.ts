@@ -44,5 +44,6 @@ describe('line1 for older readers', () => {
         expect(composeLine1({ house: 'H-12', city: 'Jhansi' })).toBe('H-12');
         expect(composeLine1({ house: 'Sipri Bazar', formattedAddress, city: 'Jhansi', pincode: '284003' })).toBe('Sipri Bazar');
         expect(composeLine1({ house: ' ', street: null })).toBeNull();
+        expect(composeLine1({ house: 'H-12, Sipri Bazar, Jhansi', formattedAddress, city: 'Jhansi', pincode: '284003' })).toBe('H-12, Sipri Bazar, Jhansi');
     });
 });
