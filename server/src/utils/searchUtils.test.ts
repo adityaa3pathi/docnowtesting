@@ -115,4 +115,36 @@ describe('searchUtils', () => {
         expect(results[0].id).toBe('2');
         expect(results[0].name).toBe('HbA1c');
     });
+
+    it('matches category names only when asked (customer search), never for admin searches', () => {
+        const plain = buildCatalogSearchWhere('Full Body');
+        expect(JSON.stringify(plain)).not.toContain('categories');
+        const customer = buildCatalogSearchWhere('Full Body', { categories: true });
+        expect(customer.OR).toContainEqual({
+            categories: { some: { category: { isActive: true, name: { contains: 'Full Body', mode: 'insensitive' } } } },
+        });
+    });
+
+    it('ranks items in a matching category above description-only matches, below direct name matches', () => {
+        const fullBody = { category: { name: 'Full Body Checkups', isActive: true } };
+        const catalog = [
+            { id: 'urine', name: 'Acetone Ketone, Urine', purpose: 'Screens for diabetes complications' },
+            { id: 'regular', name: 'DocNow Regular Health Package', purpose: null, categories: [fullBody] },
+            { id: 'named', name: 'Full Body Profile', purpose: null },
+        ];
+        expect(rankSearchResults(catalog, 'Full Body').map((r) => r.id)).toEqual(['named', 'regular', 'urine']);
+
+        const diabetes = { category: { name: 'Diabetes', isActive: true } };
+        const sugar = [
+            { id: 'urine', name: 'Acetone Ketone, Urine', purpose: 'Diabetes complications' },
+            { id: 'hba1c', name: 'HbA1c', purpose: 'Three-month sugar average', categories: [diabetes] },
+        ];
+        expect(rankSearchResults(sugar, 'Diabetes')[0].id).toBe('hba1c');
+    });
+
+    it('ignores inactive categories when ranking', () => {
+        const hidden = { category: { name: 'Full Body Checkups', isActive: false } };
+        expect(multiFieldFuzzyScore('Full Body', { name: 'DocNow Regular Health Package', categories: [hidden] })).toBe(0);
+        expect(multiFieldFuzzyScore('Full Body', { name: 'DocNow Regular Health Package', categories: [{ category: { name: 'Full Body Checkups' } }] })).toBe(65);
+    });
 });
