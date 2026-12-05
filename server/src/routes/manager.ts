@@ -504,7 +504,7 @@ router.put('/users/:userId/patients/:id', ...mgr, async (req: AuthRequest, res: 
 // ============================================
 
 const addressSchema = z.object({
-    line1:   z.string().min(3),
+    line1:   z.string().trim().min(1, 'Add the house or address line'),
     city:    z.string().min(1),
     pincode: z.string().regex(/^\d{6}$/, 'Pincode must be 6 digits'),
     lat:     z.string().optional(),
@@ -516,7 +516,12 @@ function withComposedLine1(body: Record<string, unknown>, existing?: { city: str
     const parsed = addressDetailsSchema.safeParse(body);
     if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Invalid address details');
     const details = parsed.data;
-    if (details.house === undefined && details.street === undefined && details.formattedAddress === undefined) return { body, details };
+    if (details.house === undefined && details.street === undefined && details.formattedAddress === undefined) {
+        // An edit of line1 alone: the old parts no longer describe it (see the customer route).
+        const line1 = typeof body.line1 === 'string' ? body.line1.trim() : '';
+        if (existing && line1) return { body, details: { ...details, house: line1, street: null, formattedAddress: null } };
+        return { body, details };
+    }
     const pick = <K extends 'house' | 'street' | 'formattedAddress'>(k: K) => (details[k] !== undefined ? details[k] : existing?.[k]);
     const line1 = composeLine1({
         house: pick('house'), street: pick('street'), formattedAddress: pick('formattedAddress'),
@@ -571,7 +576,7 @@ router.put('/users/:userId/addresses/:id', ...mgr, async (req: AuthRequest, res:
     const userId = req.params.userId as string;
     const id = req.params.id as string;
     try {
-        const existing = await prisma.address.findFirst({ where: { id, userId } });
+        const existing = await prisma.address.findFirst({ where: { id, userId, isDeleted: false } });
         if (!existing) return res.status(404).json({ error: 'Address not found' });
         const { body, details } = withComposedLine1(req.body, existing);
         const validated = addressSchema.partial().parse(body);

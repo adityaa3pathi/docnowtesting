@@ -39,7 +39,8 @@ export function addressPayload(form: AddressDetailsForm, spot: PickedSpot) {
         street: form.street.trim() || null,
         landmark: form.landmark.trim() || null,
         label: form.label,
-        formattedAddress: spot.formattedAddress || null,
+        // The server keeps at most 300 characters of Google's address.
+        formattedAddress: spot.formattedAddress?.trim().slice(0, 300) || null,
         city: spot.city,
         pincode: spot.pincode,
         lat: spot.lat,

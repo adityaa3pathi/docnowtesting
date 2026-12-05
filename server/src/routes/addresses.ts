@@ -121,6 +121,11 @@ router.put('/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
         const details = { label: keep('label'), house: keep('house'), street: keep('street'), landmark: keep('landmark'), formattedAddress: keep('formattedAddress') };
         const sentLine1 = typeof req.body.line1 === 'string' ? req.body.line1.trim() : '';
         const changedParts = parsed.data.house !== undefined || parsed.data.street !== undefined || parsed.data.formattedAddress !== undefined;
+        if (sentLine1 && !changedParts) {
+            // An older app edits line1 only: the old parts no longer describe it, so a later edit must
+            // not rebuild line1 from them. The typed line1 becomes the house text.
+            Object.assign(details, { house: sentLine1, street: null, formattedAddress: null });
+        }
         const line1 = (changedParts && composeLine1({ ...details, city: city || existing.city, pincode: finalPincode })) || sentLine1 || existing.line1;
 
         let finalLat = lat !== undefined ? lat : existing.lat;

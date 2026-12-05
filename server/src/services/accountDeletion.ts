@@ -77,7 +77,7 @@ export async function deleteAccount(userId: string, deps: Deps = {}) {
         for (const shared of await tx.consultation.findMany({ where: { userId, recordSharedAt: { not: null } }, select: { id: true } })) {
             await writeRecordSharing(tx, shared.id, null, false, { channel: 'system' }, now);
         }
-        await tx.address.updateMany({ where: { userId }, data: { isDeleted: true, line1: 'Removed (account deleted)', lat: null, long: null } });
+        await tx.address.updateMany({ where: { userId }, data: { isDeleted: true, line1: 'Removed (account deleted)', lat: null, long: null, label: null, house: null, street: null, landmark: null, formattedAddress: null } });
 
         // Someone else's family profile that pointed at this account stops showing up here.
         await tx.patient.updateMany({ where: { linkedUserId: userId }, data: { linkedUserId: null, linkedAt: null } });

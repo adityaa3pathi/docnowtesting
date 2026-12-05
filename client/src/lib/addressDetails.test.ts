@@ -19,6 +19,11 @@ describe('address details on the website', () => {
         });
     });
 
+    it('cuts a very long Google address to the 300 characters the server keeps', () => {
+        const spot = { formattedAddress: 'x'.repeat(400), city: 'Jhansi', pincode: '284003', lat: '1', lng: '2' };
+        expect(addressPayload({ ...EMPTY_DETAILS, house: 'H' }, spot).formattedAddress).toHaveLength(300);
+    });
+
     it('titles a card by its label, else its city', () => {
         expect(addressTitle({ label: 'work', city: 'Jaipur' })).toBe('Work');
         expect(addressTitle({ label: null, city: 'Jaipur' })).toBe('Jaipur');
