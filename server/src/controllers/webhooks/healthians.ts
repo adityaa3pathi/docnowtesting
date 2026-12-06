@@ -26,6 +26,7 @@ import { tryAwardFirstOrderBonus } from '../../utils/referralService';
 import { sendPhleboAssignedViaWhatsApp } from '../../services/phleboNotifications';
 import { logAlert, logBusinessEvent, logger } from '../../utils/logger';
 import { addObservabilityBreadcrumb } from '../../utils/sentry';
+import { formatSlotTime } from '../../utils/slotTime';
 
 interface HealthiansWebhookPayload {
     type: 'status_updated' | 'report_uploaded' | 'phlebo_assigned' | 'phlebo_reassigned';
@@ -253,9 +254,9 @@ export const healthiansWebhookHandler = async (req: Request, res: Response) => {
                             : (booking.user.name || 'Customer');
 
                         const arrivalDate = payload.data?.sample_collection_date || booking.slotDate || '';
-                        const arrivalTime = payload.data?.start_time && payload.data?.end_time
+                        const arrivalTime = formatSlotTime(payload.data?.start_time && payload.data?.end_time
                             ? `${payload.data.start_time} - ${payload.data.end_time}`
-                            : booking.slotTime || '';
+                            : booking.slotTime);
                         const expectedArrival = arrivalDate && arrivalTime
                             ? `${arrivalDate}, ${arrivalTime}`
                             : arrivalDate || arrivalTime || 'To be confirmed';

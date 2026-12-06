@@ -1,24 +1,38 @@
 /**
- * Lab slot times for customer messages. Healthians slots reach the Booking row in several shapes:
- * "07:30 AM - 08:30 AM", "11:00:00 – 12:00:00", "08:00:00", sometimes a bare id or "Camp".
- * Every clock time becomes "7:30 AM" / "11:00 AM"; separators and other text are kept.
+ * Lab slot times for customer messages. Slots reach the Booking row in several shapes: Healthians
+ * "07:30 AM - 08:30 AM" or "11:00:00 – 12:00:00", a bare "08:00:00", a manager's free-text label,
+ * sometimes a bare slot id or "Camp".
+ *
+ * Only certain readings are changed, because a wrong half of the day is worse than a 24-hour clock:
+ * - times that carry AM/PM are tidied ("07:30 AM" → "7:30 AM");
+ * - bare times are read as 24-hour only when the text is plainly 24-hour (a time with seconds, or an
+ *   hour of 0 or 13-23) and no time in it carries AM/PM; "11:00:00 – 12:00:00" → "11:00 AM – 12:00 PM";
+ * - anything else ("1:00 - 2:00 PM"'s bare start, a manager's "04:00 - 05:00", "12:00 noon",
+ *   "08:00 hrs", "08:00:00Z") is left exactly as written.
  */
-const CLOCK = /\b(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*([AaPp])\.?\s*[Mm]\.?)?(?![\d:])/g;
+const CLOCK = /\b(\d{1,2}):(\d{2})(:\d{2})?(?:\s*([AaPp])\.?\s*[Mm]\b\.?)?(?![\d:])(?!\s*[A-Za-z]|\.\d)/g;
+
+const isHour = (h: number, m: number) => h <= 23 && m <= 59;
 
 export function formatSlotTime(raw: string | null | undefined): string {
     const text = (raw ?? '').trim();
     if (!text || /^\d+$/.test(text)) return ''; // a bare slot id says nothing to a person
-    return text.replace(CLOCK, (whole, hh: string, mm: string, ap?: string) => {
-        let h = Number(hh);
-        if (h > 23 || Number(mm) > 59) return whole;
-        let suffix: 'AM' | 'PM';
+
+    const times = [...text.matchAll(CLOCK)];
+    const anySuffix = times.some((t) => t[4]);
+    const plainly24h = !anySuffix && times.some((t) => {
+        const h = Number(t[1]);
+        return isHour(h, Number(t[2])) && (Boolean(t[3]) || h === 0 || h >= 13);
+    });
+
+    return text.replace(CLOCK, (whole, hh: string, mm: string, _sec: string | undefined, ap: string | undefined) => {
+        const h = Number(hh);
+        if (!isHour(h, Number(mm))) return whole;
         if (ap) {
             if (h < 1 || h > 12) return whole;
-            suffix = ap.toLowerCase() === 'a' ? 'AM' : 'PM';
-        } else {
-            suffix = h >= 12 ? 'PM' : 'AM';
-            h = h % 12 === 0 ? 12 : h % 12;
+            return `${h}:${mm} ${ap.toLowerCase() === 'a' ? 'AM' : 'PM'}`;
         }
-        return `${h}:${mm} ${suffix}`;
+        if (!plainly24h) return whole;
+        return `${h % 12 === 0 ? 12 : h % 12}:${mm} ${h >= 12 ? 'PM' : 'AM'}`;
     });
 }
