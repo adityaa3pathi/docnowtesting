@@ -17,6 +17,7 @@ import { useExport } from '@/hooks/useExport';
 import { Button } from '@/components/ui';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import api from '@/lib/api';
+import { upperAmPm } from '@/utils/formatters';
 
 interface FailedOrder {
     id: string;
@@ -100,13 +101,13 @@ export default function FailedOrdersPage() {
     }, [searchTerm, dateFrom, dateTo]);
 
     const formatDate = (dateStr: string) => {
-        return new Date(dateStr).toLocaleDateString('en-IN', {
+        return upperAmPm(new Date(dateStr).toLocaleDateString('en-IN', {
             day: '2-digit',
             month: 'short',
             year: 'numeric',
             hour: '2-digit',
             minute: '2-digit'
-        });
+        }));
     };
 
     const getStatusColor = (status: string) => {

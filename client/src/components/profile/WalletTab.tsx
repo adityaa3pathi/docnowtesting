@@ -3,6 +3,7 @@
 import { Wallet, ArrowUpCircle, ArrowDownCircle, Loader2, IndianRupee } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import api from '@/lib/api';
+import { upperAmPm } from '@/utils/formatters';
 
 interface Transaction {
     id: string;
@@ -88,10 +89,10 @@ export function WalletTab() {
                                 <div>
                                     <p className="text-sm font-medium text-gray-900">{txn.description}</p>
                                     <p className="text-xs text-gray-400 mt-0.5">
-                                        {new Date(txn.createdAt).toLocaleDateString('en-IN', {
+                                        {upperAmPm(new Date(txn.createdAt).toLocaleDateString('en-IN', {
                                             day: 'numeric', month: 'short', year: 'numeric',
                                             hour: '2-digit', minute: '2-digit'
-                                        })}
+                                        }))}
                                         {txn.referenceType && (
                                             <span className="ml-2 px-1.5 py-0.5 bg-gray-100 rounded text-[10px] uppercase tracking-wider">
                                                 {TAGS[txn.referenceType] ?? txn.referenceType.replace('_', ' ')}

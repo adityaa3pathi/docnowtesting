@@ -39,15 +39,15 @@ export type NotificationPreferences = {
 const SLOT_WORD: Record<DoseSlot, string> = { MORNING: 'morning', AFTERNOON: 'afternoon', NIGHT: 'night' };
 export const slotWord = (s: DoseSlot) => SLOT_WORD[s];
 
-/** "21:00" → "9:00 pm", "08:30" → "8:30 am". */
+/** "21:00" → "9:00 PM", "08:30" → "8:30 AM". */
 export function clockLabel(hhmm: string): string {
     const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
     if (!m) return hhmm;
     const h = Number(m[1]);
-    return `${h % 12 === 0 ? 12 : h % 12}:${m[2]} ${h < 12 ? 'am' : 'pm'}`;
+    return `${h % 12 === 0 ? 12 : h % 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
-/** "Morning and night (8:00 am, 9:00 pm)". */
+/** "Morning and night (8:00 AM, 9:00 PM)". */
 export function slotsLine(slots: DoseSlot[], times: ReminderTimes): string {
     if (!slots.length) return '';
     const words = slots.map(slotWord);

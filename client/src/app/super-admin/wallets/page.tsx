@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useExport } from '@/hooks/useExport';
 import api from '@/lib/api';
+import { upperAmPm } from '@/utils/formatters';
 
 interface LedgerEntry {
     id: string;
@@ -84,13 +85,13 @@ export default function WalletsPage() {
     }, [searchTerm, createdDate]);
 
     const formatDateTime = (dateStr: string) => {
-        return new Date(dateStr).toLocaleString('en-IN', {
+        return upperAmPm(new Date(dateStr).toLocaleString('en-IN', {
             day: '2-digit',
             month: 'short',
             year: 'numeric',
             hour: '2-digit',
             minute: '2-digit',
-        });
+        }));
     };
 
     return (

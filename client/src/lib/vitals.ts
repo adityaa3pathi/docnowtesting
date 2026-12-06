@@ -6,6 +6,7 @@
  */
 import type { AxiosResponse } from 'axios';
 import api from '@/lib/api';
+import { upperAmPm } from '@/utils/formatters';
 
 export type VitalKind = 'BP' | 'SUGAR';
 export type SugarTiming = 'FASTING' | 'BEFORE_MEAL' | 'AFTER_MEAL' | 'RANDOM';
@@ -108,9 +109,9 @@ export function formatDay(day: string) {
     return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
-/** "24 Nov, 8:30 am" in IST. */
+/** "24 Nov, 8:30 AM" in IST. */
 export function formatReadingTime(iso: string) {
-    return new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+    return upperAmPm(new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }));
 }
 
 /** The value of a datetime-local input for "now" in IST. */

@@ -1,6 +1,7 @@
 'use client';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { SUGAR_TIMING_LABEL, chartPoints, type SugarTiming, type VitalKind, type VitalReading } from '@/lib/vitals';
+import { upperAmPm } from '@/utils/formatters';
 
 /**
  * Trend of one kind of reading: BP (upper and lower numbers, one mmHg axis) or blood sugar (mg/dL).
@@ -11,7 +12,7 @@ const BLUE = '#2a78d6';
 const ORANGE = '#eb6834';
 
 const day = (t: number) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
-const when = (t: number) => new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+const when = (t: number) => upperAmPm(new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }));
 
 type Point = ReturnType<typeof chartPoints>[number];
 

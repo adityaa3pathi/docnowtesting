@@ -5,16 +5,16 @@ const times = { MORNING: '08:00', AFTERNOON: '14:00', NIGHT: '21:00' };
 
 describe('medicine reminder wording', () => {
     it('writes clock times the Indian way', () => {
-        expect(clockLabel('08:30')).toBe('8:30 am');
-        expect(clockLabel('12:00')).toBe('12:00 pm');
-        expect(clockLabel('21:00')).toBe('9:00 pm');
-        expect(clockLabel('00:15')).toBe('12:15 am');
+        expect(clockLabel('08:30')).toBe('8:30 AM');
+        expect(clockLabel('12:00')).toBe('12:00 PM');
+        expect(clockLabel('21:00')).toBe('9:00 PM');
+        expect(clockLabel('00:15')).toBe('12:15 AM');
     });
 
     it('lists the dose times with the person\'s clock', () => {
-        expect(slotsLine(['MORNING', 'NIGHT'], times)).toBe('Morning and night (8:00 am, 9:00 pm)');
-        expect(slotsLine(['MORNING', 'AFTERNOON', 'NIGHT'], times)).toBe('Morning, afternoon and night (8:00 am, 2:00 pm, 9:00 pm)');
-        expect(slotsLine(['NIGHT'], times)).toBe('Night (9:00 pm)');
+        expect(slotsLine(['MORNING', 'NIGHT'], times)).toBe('Morning and night (8:00 AM, 9:00 PM)');
+        expect(slotsLine(['MORNING', 'AFTERNOON', 'NIGHT'], times)).toBe('Morning, afternoon and night (8:00 AM, 2:00 PM, 9:00 PM)');
+        expect(slotsLine(['NIGHT'], times)).toBe('Night (9:00 PM)');
     });
 
     it('says when a course starts and ends', () => {
