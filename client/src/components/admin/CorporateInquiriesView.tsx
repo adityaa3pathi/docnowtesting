@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Building2, CheckCircle, ChevronLeft, ChevronRight, Download, Loader2, RefreshCw, Search } from 'lucide-react';
 import { useCorporateInquiries, CorporateInquiry, CorporateInquiryStatus } from '@/hooks/useCorporateInquiries';
 import { useExport } from '@/hooks/useExport';
+import { upperAmPm } from '@/utils/formatters';
 
 interface CorporateInquiriesViewProps {
     apiPrefix: '/api/admin' | '/api/manager';
@@ -72,10 +73,10 @@ export function CorporateInquiriesView({
 
     const formatDate = (dateStr: string) => {
         const date = new Date(dateStr);
-        return date.toLocaleString('en-IN', {
+        return upperAmPm(date.toLocaleString('en-IN', {
             day: '2-digit', month: 'short', year: 'numeric',
             hour: '2-digit', minute: '2-digit',
-        });
+        }));
     };
 
     const handleUpdateSubmit = async (e: React.FormEvent) => {

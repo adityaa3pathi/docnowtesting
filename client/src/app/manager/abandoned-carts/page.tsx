@@ -31,6 +31,7 @@ const formatDistanceToNow = (date: Date) => {
     return Math.floor(seconds) + " seconds ago";
 };
 import toast from 'react-hot-toast';
+import { upperAmPm } from '@/utils/formatters';
 
 interface AbandonedCart {
     id: string;
@@ -205,7 +206,7 @@ export default function AbandonedCartsPage() {
                                                 </div>
                                                 <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
                                                     <Calendar className="w-2.5 h-2.5" />
-                                                    {new Date(cart.lastActivityAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                                                    {upperAmPm(new Date(cart.lastActivityAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }))}
                                                 </div>
                                             </div>
                                         </td>

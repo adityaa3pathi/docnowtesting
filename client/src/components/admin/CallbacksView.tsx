@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Search, Filter, PhoneCall, RefreshCw, ChevronLeft, ChevronRight, Loader2, CheckCircle, FileText, Download } from 'lucide-react';
 import { useCallbacks, CallbackRequest } from '@/hooks/useCallbacks';
 import { useExport } from '@/hooks/useExport';
+import { upperAmPm } from '@/utils/formatters';
 
 interface CallbacksViewProps {
     apiPrefix: '/api/admin' | '/api/manager';
@@ -47,10 +48,10 @@ export function CallbacksView({ apiPrefix, title = 'Callback Requests', subtitle
 
     const formatDate = (dateStr: string) => {
         const date = new Date(dateStr);
-        return date.toLocaleString('en-IN', {
+        return upperAmPm(date.toLocaleString('en-IN', {
             day: '2-digit', month: 'short', year: 'numeric',
             hour: '2-digit', minute: '2-digit'
-        });
+        }));
     };
 
     return (

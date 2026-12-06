@@ -11,8 +11,9 @@ import { errorMessage } from '@/lib/consult/api';
 import { FEATURE_LABEL, type FeatureKey } from '@/lib/features';
 import { auditLine, featureAdmin, type AdminFlag, type FlagAuditRow } from '@/lib/featureAdmin';
 import { useFeatures } from '@/contexts/FeaturesContext';
+import { upperAmPm } from '@/utils/formatters';
 
-const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
+const when = (iso: string) => upperAmPm(new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }));
 
 type Pending = { key: FeatureKey; enabled: boolean } | null;
 

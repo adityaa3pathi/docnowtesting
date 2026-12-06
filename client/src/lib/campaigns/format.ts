@@ -1,6 +1,7 @@
 /** P14 composer and list helpers: text limits, lock-screen previews, IST times, labels. */
 import type { Tone } from '@/components/ui';
 import type { Campaign, CampaignKind, CampaignStats, CampaignStatus } from './types';
+import { upperAmPm } from '@/utils/formatters';
 
 /** Same limits as the server (campaigns.service.ts). */
 export const TITLE_MAX = 50;
@@ -91,7 +92,7 @@ export function fromIstInput(v: string): string | null {
 
 export function formatIst(d: string | Date | null | undefined): string {
     if (!d) return '—';
-    return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(d)) + ' IST';
+    return upperAmPm(new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(d))) + ' IST';
 }
 
 /** Default expiry for a new draft: 3 days from now, on the minute. */

@@ -53,7 +53,7 @@ describe('MedicineRemindersCard', () => {
         get.mockResolvedValue(view());
         put.mockResolvedValue(view({ enabled: true }));
         await mount();
-        expect(host!.textContent).toContain('Morning and night (8:00 am, 10:00 pm), after food');
+        expect(host!.textContent).toContain('Morning and night (8:00 AM, 10:00 PM), after food');
         expect(host!.textContent).toContain('Night of Sat, 5 Dec to morning of Thu, 10 Dec');
         expect(host!.textContent).toContain('No reminders: the prescription has no dose times');
         await act(async () => button('Remind me')!.click());

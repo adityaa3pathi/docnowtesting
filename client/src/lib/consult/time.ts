@@ -1,3 +1,4 @@
+import { upperAmPm } from '@/utils/formatters';
 /** All slot and hours text is shown in Indian time, whatever the device's time zone is. */
 const IST = 'Asia/Kolkata';
 
@@ -8,7 +9,8 @@ const fullLabel = new Intl.DateTimeFormat('en-IN', { timeZone: IST, weekday: 'sh
 
 export const formatIstDay = (iso: string) => dayLabel.format(new Date(iso));
 export const formatIstTime = (iso: string) => timeLabel.format(new Date(iso)).toUpperCase();
-export const formatIstDateTime = (iso: string) => fullLabel.format(new Date(iso));
+/** "Mon, 7 Dec, 9:00 AM": AM/PM in capitals, the same as formatIstTime. */
+export const formatIstDateTime = (iso: string) => upperAmPm(fullLabel.format(new Date(iso)));
 /** A stable key such as 2026-10-07 for the Indian calendar day of an instant. */
 export const istDayKey = (iso: string) => dayKeyFormat.format(new Date(iso));
 
