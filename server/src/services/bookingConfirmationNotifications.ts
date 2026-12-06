@@ -1,6 +1,7 @@
 import { sendTemplateViaWhatsApp } from './wappieWhatsApp';
 import { prisma } from '../db';
 import { logAlert, logBusinessEvent } from '../utils/logger';
+import { formatSlotTime } from '../utils/slotTime';
 
 const WAPPIE_BOOKING_CONFIRMATION_TEMPLATE =
     process.env.WAPPIE_BOOKING_CONFIRMATION_TEMPLATE || 'booking_confirmation';
@@ -65,8 +66,7 @@ export async function sendBookingConfirmationViaWhatsApp(bookingId: string) {
 
     // Format date & time
     const slotDate = booking.slotDate || '';
-    const rawSlotTime = booking.slotTime || '';
-    const slotTime = !rawSlotTime || /^\d+$/.test(rawSlotTime.trim()) ? '' : rawSlotTime.trim();
+    const slotTime = formatSlotTime(booking.slotTime);
 
     const formattedDate = formatSlotDate(slotDate);
     const scheduledDateTime = formattedDate && slotTime

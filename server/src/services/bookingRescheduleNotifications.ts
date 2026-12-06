@@ -1,6 +1,7 @@
 import { sendTemplateViaWhatsApp } from './wappieWhatsApp';
 import { prisma } from '../db';
 import { logBusinessEvent } from '../utils/logger';
+import { formatSlotTime } from '../utils/slotTime';
 
 const WAPPIE_BOOKING_RESCHEDULE_TEMPLATE =
     process.env.WAPPIE_BOOKING_RESCHEDULE_TEMPLATE || 'booking_reschedule';
@@ -62,8 +63,7 @@ export async function sendBookingRescheduledViaWhatsApp(newBookingId: string) {
 
     // New date & time for {{3}}
     const slotDate = booking.slotDate || '';
-    const rawSlotTime = booking.slotTime || '';
-    const slotTime = !rawSlotTime || /^\d+$/.test(rawSlotTime.trim()) ? '' : rawSlotTime.trim();
+    const slotTime = formatSlotTime(booking.slotTime);
     const formattedDate = formatSlotDate(slotDate);
     const newDateTime = formattedDate && slotTime
         ? `${formattedDate}, ${slotTime}`
