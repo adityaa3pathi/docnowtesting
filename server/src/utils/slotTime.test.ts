@@ -29,7 +29,8 @@ describe('formatSlotTime', () => {
     it('leaves anything that is not just a time or a range exactly as written', () => {
         for (const t of ['12:00 noon', '08:00 hrs', '08:00:00Z', '08:00:00.000', '11:00:00 – 12:00:00 IST', '07:30 AM onwards',
             'Slot:18:00 - 19:00', '18:00 (+05:30)', '2026-12-01T18:00:00', '7.30 - 18:00', '25:00 - 13:00', '23:00 - 24:00',
-            '13:00 PM - 14:00 PM', '00:30 AM - 01:30 AM', '(07:30 AM - 08:30 AM)', 'Camp']) {
+            '13:00 PM - 14:00 PM', '00:30 AM - 01:30 AM', '(07:30 AM - 08:30 AM)', 'Camp',
+            '11:00:00 – 12:00:00 (Morning)', '08:00:99']) {
             expect(formatSlotTime(t)).toBe(t);
         }
     });

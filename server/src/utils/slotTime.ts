@@ -18,7 +18,7 @@ type Clock = { h: number; m: string; sec: boolean; ap: 'AM' | 'PM' | null };
 
 const clock = (hh: string, mm: string, sec: string | undefined, ap: string | undefined): Clock | null => {
     const h = Number(hh);
-    if (h > 23 || Number(mm) > 59) return null;
+    if (h > 23 || Number(mm) > 59 || (sec !== undefined && Number(sec.slice(1)) > 59)) return null;
     const half = ap ? (ap.toLowerCase() === 'a' ? 'AM' : 'PM') : null;
     if (half && (h < 1 || h > 12)) return null;
     return { h, m: mm, sec: Boolean(sec), ap: half };
