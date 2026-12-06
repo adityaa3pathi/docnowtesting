@@ -24,10 +24,13 @@ import { tryAwardFirstOrderBonus } from '../../utils/referralService';
 import { finalizeBooking } from '../../services/bookingFinalization';
 import { logAlert, logBusinessEvent, logger } from '../../utils/logger';
 import { campCheckoutSchema } from './camps.types';
+import { findReplay, isDuplicateKeyError, readIdempotencyKey, requestHash } from '../../utils/bookingIdempotency';
 
 export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
     const userId = req.userId!;
-    const idempotencyKey = (req.headers['x-idempotency-key'] as string) || req.body.idempotencyKey;
+    const keyRead = readIdempotencyKey(req.headers, req.body);
+    if (!keyRead.ok) return res.status(keyRead.status).json(keyRead.body);
+    const idempotencyKey = keyRead.key;
 
     // Validate request body
     const parse = campCheckoutSchema.safeParse(req.body);
@@ -42,16 +45,17 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
     const promoCode = rawPromoCode ? rawPromoCode.trim().toUpperCase() : undefined;
 
     try {
-        // 0. Idempotency: Return existing booking if key matches
-        if (idempotencyKey) {
-            const existing = await prisma.booking.findUnique({
-                where: { idempotencyKey },
-            });
-            if (existing && ['INITIATED', 'AUTHORIZED', 'CONFIRMED', 'PAID'].includes(existing.paymentStatus)) {
-                logBusinessEvent('camp_checkout_idempotent_hit', {
-                    bookingId: existing.id,
-                    paymentStatus: existing.paymentStatus,
-                }, 'debug');
+        // 0. Idempotency: the same key and the same registration get the booking already made.
+        // What is bought: the camp, for whom, with which promo and wallet. Not the date of birth: it
+        // only updates the person's record, and the website's key (camps/[id]/page.tsx) does not
+        // change with it, so a corrected DOB on retry must get the same booking, not a 409.
+        const hash = requestHash({ campId, patientId, promoCode: promoCode ?? null, useWallet: Boolean(useWallet) });
+        const replayOrConflict = async () => {
+            const found = await findReplay(prisma, userId, idempotencyKey!, hash);
+            if (found.kind === 'conflict') return res.status(found.status).json(found.body);
+            if (found.kind === 'replay') {
+                const existing = found.booking;
+                logBusinessEvent('camp_checkout_idempotent_hit', { bookingId: existing.id, paymentStatus: existing.paymentStatus }, 'debug');
                 return res.json({
                     bookingId: existing.id,
                     razorpayOrderId: existing.razorpayOrderId,
@@ -61,6 +65,11 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
                     idempotent: true,
                 });
             }
+            return null;
+        };
+        if (idempotencyKey) {
+            const answered = await replayOrConflict();
+            if (answered) return answered;
         }
 
         // 1. Fetch Prerequisites
@@ -106,7 +115,10 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
         }
 
         // 2. Core Calculation & Transaction (NO network calls inside tx)
-        const { booking, finalAmount } = await prisma.$transaction(async (tx) => {
+        // A request with this key that raced ours and won makes this transaction fail on the
+        // (userId, idempotencyKey) index; it rolled back whole (promo and wallet included).
+        let raced: unknown = null;
+        const created = await prisma.$transaction(async (tx) => {
             // A. Verify patient belongs to user
             const patient = await tx.patient.findFirst({
                 where: { id: patientId, userId },
@@ -210,6 +222,7 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
                     finalAmount,
                     promoCodeId,
                     idempotencyKey: idempotencyKey || undefined,
+                    requestHash: idempotencyKey ? hash : undefined,
                     items: {
                         create: camp.items.map(campItem => ({
                             patientId,
@@ -261,7 +274,20 @@ export const initiateCampCheckout = async (req: AuthRequest, res: Response) => {
         }, {
             maxWait: 5000,
             timeout: 10000,
+        }).catch((txError) => {
+            if (idempotencyKey && isDuplicateKeyError(txError)) {
+                raced = txError;
+                return null;
+            }
+            throw txError;
         });
+        if (!created) {
+            // The winner's booking is the answer.
+            const answered = await replayOrConflict();
+            if (answered) return answered;
+            throw raced;
+        }
+        const { booking, finalAmount } = created;
 
         // OUTSIDE TRANSACTION: Razorpay order creation
         if (finalAmount > 0) {
