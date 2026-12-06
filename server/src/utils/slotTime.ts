@@ -7,10 +7,13 @@
  * - times that carry AM/PM are tidied ("07:30 AM" → "7:30 AM");
  * - bare times are read as 24-hour only when the text is plainly 24-hour (a time with seconds, or an
  *   hour of 0 or 13-23) and no time in it carries AM/PM; "11:00:00 – 12:00:00" → "11:00 AM – 12:00 PM";
- * - anything else ("1:00 - 2:00 PM"'s bare start, a manager's "04:00 - 05:00", "12:00 noon",
- *   "08:00 hrs", "08:00:00Z") is left exactly as written.
+ * - bare times otherwise stay as written ("1:00 - 2:00 PM"'s start, a manager's "04:00 - 05:00");
+ * - if any time is followed by something other than the end, a dash or to/till/until/and
+ *   ("12:00 noon", "08:00 hrs", "08:00:00Z", "11:00:00 – 12:00:00 IST"), the whole text is left as written.
  */
-const CLOCK = /\b(\d{1,2}):(\d{2})(:\d{2})?(?:\s*([AaPp])\.?\s*[Mm]\b\.?)?(?![\d:])(?!\s*[A-Za-z]|\.\d)/g;
+const CLOCK = /\b(\d{1,2}):(\d{2})(:\d{2})?(?:\s*([AaPp])\.?\s*[Mm]\b\.?)?/g;
+/** What may follow a time we rewrite: the end, a dash, or a range word. Anything else leaves the whole text as written. */
+const CLEAN_AFTER = /^(?![\d:.]|[A-Za-z])(?:\s*$|\s*[-–—~,/]|\s+(?:to|till|until|and)\b)/i;
 
 const isHour = (h: number, m: number) => h <= 23 && m <= 59;
 
@@ -19,6 +22,10 @@ export function formatSlotTime(raw: string | null | undefined): string {
     if (!text || /^\d+$/.test(text)) return ''; // a bare slot id says nothing to a person
 
     const times = [...text.matchAll(CLOCK)];
+    // All or nothing: one time we can't read cleanly ("08:00 hrs", "12:00:00 IST", "08:00:00Z") and
+    // the text goes out exactly as written, so a range never ends up in two styles.
+    if (times.some((t) => !CLEAN_AFTER.test(text.slice((t.index ?? 0) + t[0].length)))) return text;
+
     const anySuffix = times.some((t) => t[4]);
     const plainly24h = !anySuffix && times.some((t) => {
         const h = Number(t[1]);

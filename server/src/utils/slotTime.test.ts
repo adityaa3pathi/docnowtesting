@@ -32,6 +32,13 @@ describe('formatSlotTime', () => {
         expect(formatSlotTime('08:00:00.000')).toBe('08:00:00.000');
     });
 
+    it('converts ranges joined by a word, and never leaves a range in two styles', () => {
+        expect(formatSlotTime('18:00 to 19:00')).toBe('6:00 PM to 7:00 PM');
+        expect(formatSlotTime('9:00 am to 10:00 am')).toBe('9:00 AM to 10:00 AM');
+        expect(formatSlotTime('11:00:00 – 12:00:00 IST')).toBe('11:00:00 – 12:00:00 IST');
+        expect(formatSlotTime('07:30 AM onwards')).toBe('07:30 AM onwards');
+    });
+
     it('drops bare slot ids and keeps other text', () => {
         expect(formatSlotTime('48213')).toBe('');
         expect(formatSlotTime('')).toBe('');
