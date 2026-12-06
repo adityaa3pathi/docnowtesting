@@ -11,9 +11,9 @@
  * - if any time is followed by something other than the end, a dash or to/till/until/and
  *   ("12:00 noon", "08:00 hrs", "08:00:00Z", "11:00:00 – 12:00:00 IST"), the whole text is left as written.
  */
-const CLOCK = /\b(\d{1,2}):(\d{2})(:\d{2})?(?:\s*([AaPp])\.?\s*[Mm]\b\.?)?/g;
+const CLOCK = /(?<![\w:.])(\d{1,2}):(\d{2})(:\d{2})?(?:\s*([AaPp])\.?\s*[Mm]\b\.?)?/g;
 /** What may follow a time we rewrite: the end, a dash, or a range word. Anything else leaves the whole text as written. */
-const CLEAN_AFTER = /^(?![\d:.]|[A-Za-z])(?:\s*$|\s*[-–—~,/]|\s+(?:to|till|until|and)\b)/i;
+const CLEAN_AFTER = /^(?![\d:]|\.\d|[A-Za-z])(?:\s*$|\s*[-–—~,/.();]|\s+(?:to|till|until|and)\b)/i;
 
 const isHour = (h: number, m: number) => h <= 23 && m <= 59;
 
@@ -25,8 +25,16 @@ export function formatSlotTime(raw: string | null | undefined): string {
     // All or nothing: one time we can't read cleanly ("08:00 hrs", "12:00:00 IST", "08:00:00Z") and
     // the text goes out exactly as written, so a range never ends up in two styles.
     if (times.some((t) => !CLEAN_AFTER.test(text.slice((t.index ?? 0) + t[0].length)))) return text;
-
+    // Also as written: a time that is not a real clock time ("25:00", "13:00 PM"), a dotted time
+    // ("7.30") we would skip, or a mix of AM/PM and bare times ("07:30 AM - 14:00").
+    const unreadable = (t: RegExpMatchArray) => {
+        const h = Number(t[1]);
+        return !isHour(h, Number(t[2])) || (Boolean(t[4]) && (h < 1 || h > 12));
+    };
+    if (times.some(unreadable) || /(?<![\d.])\d{1,2}\.\d{2}(?![\d.])/.test(text)) return text;
     const anySuffix = times.some((t) => t[4]);
+    if (anySuffix && times.some((t) => !t[4])) return text;
+
     const plainly24h = !anySuffix && times.some((t) => {
         const h = Number(t[1]);
         return isHour(h, Number(t[2])) && (Boolean(t[3]) || h === 0 || h >= 13);
