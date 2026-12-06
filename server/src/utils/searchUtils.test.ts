@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
     buildCatalogSearchWhere,
+    categoryMatches,
     fuzzyScore,
     multiFieldFuzzyScore,
     normalizePurposeForSearch,
     normalizeSearchTerm,
     rankSearchResults,
+    searchTier,
 } from './searchUtils';
 
 describe('searchUtils', () => {
@@ -114,5 +116,62 @@ describe('searchUtils', () => {
         const results = rankSearchResults(catalog, 'diabetes');
         expect(results[0].id).toBe('2');
         expect(results[0].name).toBe('HbA1c');
+    });
+
+    it('matches category names only when asked (customer search), never for admin searches', () => {
+        const plain = buildCatalogSearchWhere('Full Body');
+        expect(JSON.stringify(plain)).not.toContain('categories');
+        const customer = buildCatalogSearchWhere('Full Body', { categories: true });
+        expect(customer.OR).toContainEqual({
+            categories: { some: { category: { isActive: true, AND: [{ name: { contains: 'full', mode: 'insensitive' } }, { name: { contains: 'body', mode: 'insensitive' } }] } } },
+        });
+        // Under 3 letters, no category condition at all.
+        expect(JSON.stringify(buildCatalogSearchWhere('hb', { categories: true }))).not.toContain('categories');
+    });
+
+    it('matches categories by words, the same way in the database condition and the ranking', () => {
+        expect(categoryMatches('full-body', 'Full Body Checkups')).toBe(true);
+        expect(categoryMatches('body full', 'Full Body Checkups')).toBe(true);
+        expect(categoryMatches('diabetes', 'Diabetes')).toBe(true);
+        expect(categoryMatches('d', 'Diabetes')).toBe(false);
+        expect(categoryMatches('a b c', 'Cardiac Biomarkers')).toBe(false);
+        expect(categoryMatches("women's health", "Women's Health")).toBe(true);
+        expect(categoryMatches('vitamin d', 'Vitamins & Iron')).toBe(true);
+        expect(categoryMatches('thyroid', 'Diabetes')).toBe(false);
+    });
+
+    it('never ranks a category-only hit above a product whose own name matches', () => {
+        const fullBody = { category: { name: 'Full Body Checkups', isActive: true } };
+        const ranked = rankSearchResults([
+            { id: 'pkg', name: 'DocNow Regular Health Package', categories: [fullBody] },
+            { id: 'named', name: 'Full Body Advanced' },
+        ], 'body full');
+        expect(ranked.map((r) => r.id)).toEqual(['named', 'pkg']);
+    });
+
+    it('ranks items in a matching category above description-only matches, below direct name matches', () => {
+        const fullBody = { category: { name: 'Full Body Checkups', isActive: true } };
+        const catalog = [
+            { id: 'urine', name: 'Acetone Ketone, Urine', purpose: 'Screens for diabetes complications' },
+            { id: 'regular', name: 'DocNow Regular Health Package', purpose: null, categories: [fullBody] },
+            { id: 'named', name: 'Full Body Profile', purpose: null },
+        ];
+        expect(rankSearchResults(catalog, 'Full Body').map((r) => r.id)).toEqual(['named', 'regular', 'urine']);
+
+        const diabetes = { category: { name: 'Diabetes', isActive: true } };
+        const sugar = [
+            { id: 'urine', name: 'Acetone Ketone, Urine', purpose: 'Diabetes complications' },
+            { id: 'hba1c', name: 'HbA1c', purpose: 'Three-month sugar average', categories: [diabetes] },
+        ];
+        expect(rankSearchResults(sugar, 'Diabetes')[0].id).toBe('hba1c');
+    });
+
+    it('ignores inactive categories, and categories without isActive, when ranking', () => {
+        const pkg = (category: { name: string; isActive?: boolean }) => ({ id: 'pkg', name: 'DocNow Regular Health Package', categories: [{ category }] });
+        const other = { id: 'other', name: 'Kidney Panel', purpose: 'Full body screening of kidney markers' };
+        expect(searchTier('Full Body', pkg({ name: 'Full Body Checkups', isActive: false }))).toBe(0);
+        expect(searchTier('Full Body', pkg({ name: 'Full Body Checkups' }))).toBe(0);
+        expect(searchTier('Full Body', pkg({ name: 'Full Body Checkups', isActive: true }))).toBe(1);
+        expect(rankSearchResults([other, pkg({ name: 'Full Body Checkups', isActive: true })], 'Full Body')[0].id).toBe('pkg');
     });
 });

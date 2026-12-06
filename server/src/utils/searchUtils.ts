@@ -49,7 +49,7 @@ export function normalizePurposeForSearch(input?: string | null): string {
  *
  * Returns the OR clause to be spread into an existing `where` object.
  */
-export function buildCatalogSearchWhere(search: string): { OR: any[] } {
+export function buildCatalogSearchWhere(search: string, opts: { categories?: boolean } = {}): { OR: any[] } {
     const trimmed = search.trim();
     const normalized = normalizeSearchTerm(trimmed);
 
@@ -80,6 +80,14 @@ export function buildCatalogSearchWhere(search: string): { OR: any[] } {
     if (trimmed.length > 0) {
         conditions.push({ name: { contains: trimmed, mode: 'insensitive' } });
         conditions.push({ purpose: { contains: trimmed, mode: 'insensitive' } });
+        // Customer search: also items in an active category whose name holds every word of the query
+        // ("Full Body" finds the "Full Body Checkups" packages though no package name says it).
+        const words = categoryQueryWords(trimmed);
+        if (opts.categories && words.length) {
+            conditions.push({
+                categories: { some: { category: { isActive: true, AND: words.map((w) => ({ name: { contains: w, mode: 'insensitive' } })) } } },
+            });
+        }
     }
 
     // If somehow both are empty (shouldn't happen), return a no-op
@@ -158,6 +166,24 @@ export interface SearchCandidate {
     name: string;
     purpose?: string | null;
     description?: string | null;
+    /** The item's categories, as the catalog query includes them. Only isActive === true counts. */
+    categories?: { category: { name: string; isActive?: boolean } }[];
+}
+
+/**
+ * The query's words for category matching: split on anything that is not a letter or digit, words under
+ * 3 letters dropped. So "d", "hb" or "a b c" never pull in whole categories, "vitamin d" matches on
+ * "vitamin", and "women's health" on "women" + "health", which the database can match as plain substrings.
+ */
+export function categoryQueryWords(query: string): string[] {
+    return query.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+}
+
+/** Same rule as the database condition in buildCatalogSearchWhere: every query word appears in the category name. */
+export function categoryMatches(query: string, categoryName: string): boolean {
+    const words = categoryQueryWords(query);
+    const name = categoryName.toLowerCase();
+    return words.length > 0 && words.every((w) => name.includes(w));
 }
 
 /**
@@ -173,7 +199,6 @@ export function multiFieldFuzzyScore(
     if (!query || !candidate?.name) return 0;
 
     const nameScore = fuzzyScore(query, candidate.name);
-
     // Primary descriptive text is curated `purpose`, fallback to `description`
     const descText = candidate.purpose || candidate.description || null;
     const descScore = descText ? fuzzyScore(query, descText) : 0;
@@ -195,22 +220,29 @@ export function multiFieldFuzzyScore(
 }
 
 /**
+ * Which band a result sorts in: 2 when its name clearly matches (exact, prefix, contains or every word,
+ * fuzzyScore 60+), 1 when it sits in an active category the query names, 0 otherwise (partial or typo
+ * name matches, description-only matches). Within a band, the usual relevance score decides.
+ */
+export function searchTier(query: string, candidate: SearchCandidate): number {
+    if (fuzzyScore(query, candidate.name) >= 60) return 2;
+    return (candidate.categories ?? []).some(({ category }) => category.isActive === true && categoryMatches(query, category.name)) ? 1 : 0;
+}
+
+/**
  * Sort results by fuzzy relevance score (descending).
  * Uses multi-field weighted scoring across product title and description/purpose.
  * Items with score 0 are kept at the end in their original order.
  */
-export function rankSearchResults<T extends { name: string; purpose?: string | null; description?: string | null }>(
+export function rankSearchResults<T extends SearchCandidate>(
     results: T[],
     query: string
 ): T[] {
     if (!query || !query.trim() || results.length === 0) return results;
 
-    return [...results].sort((a, b) => {
-        const scoreA = multiFieldFuzzyScore(query, a);
-        const scoreB = multiFieldFuzzyScore(query, b);
-        // Higher score first; if tied, preserve original order
-        return scoreB - scoreA;
-    });
+    const keyed = results.map((item) => ({ item, tier: searchTier(query, item), score: multiFieldFuzzyScore(query, item) }));
+    // Higher band first, then higher score; if tied, preserve original order
+    return keyed.sort((a, b) => b.tier - a.tier || b.score - a.score).map(({ item }) => item);
 }
 
 // ─── Internal Helpers ───────────────────────────────────────────────────────

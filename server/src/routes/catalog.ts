@@ -18,7 +18,7 @@ router.get('/products', async (req: Request, res: Response) => {
     const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
     const limitNum = Math.min(50, Math.max(1, parseInt(limit as string, 10) || 12));
     const skip = (pageNum - 1) * limitNum;
-    const cacheKey = `catalog:products:v2:${hashCacheValue({
+    const cacheKey = `catalog:products:v4:${hashCacheValue({
         type,
         search,
         category,
@@ -34,7 +34,7 @@ router.get('/products', async (req: Request, res: Response) => {
         where.type = types.length === 1 ? types[0] : { in: types };
     }
     if (search) {
-        const searchClause = buildCatalogSearchWhere(search as string);
+        const searchClause = buildCatalogSearchWhere(search as string, { categories: true });
         where.OR = searchClause.OR;
     }
     if (category) {
@@ -45,6 +45,8 @@ router.get('/products', async (req: Request, res: Response) => {
 
     try {
         const payload = await getOrSetJsonCache(cacheKey, search ? 120 : 300, async () => {
+            // Search ranks in memory over at most this many rows (ordered by name). Category matches
+            // widen the set; with categories of a few items each that stays well inside the cap.
             const candidateLimit = search
                 ? Math.min(500, Math.max(100, skip + limitNum))
                 : limitNum;
@@ -56,7 +58,7 @@ router.get('/products', async (req: Request, res: Response) => {
                     include: {
                         categories: {
                             include: {
-                                category: { select: { id: true, name: true, slug: true } }
+                                category: { select: { id: true, name: true, slug: true, isActive: true } }
                             }
                         }
                     },
@@ -85,7 +87,7 @@ router.get('/products', async (req: Request, res: Response) => {
                 reportTime: item.reportTime,
                 price: item.discountedPrice ?? item.displayPrice,
                 mrp: item.discountedPrice ? item.displayPrice : null,
-                categories: item.categories.map(c => c.category),
+                categories: item.categories.filter(({ category }) => category.isActive).map(({ category: { id, name, slug } }) => ({ id, name, slug })),
                 detailsSummary: buildDetailsSummary(item),
             }));
 
