@@ -9,7 +9,8 @@ import { SUPPORT_PHONE_LINK } from '@/lib/supportConfig';
 import { StickyBottomBar } from '@/components/layout/StickyBottomBar';
 
 const WHATSAPP_NUMBER = '919649089089';
-const WHATSAPP_MESSAGE = encodeURIComponent('Hi DocNow, I need help with a doctor consultation or a lab test.');
+const WHATSAPP_MESSAGE_CONSULT = encodeURIComponent('Hi DocNow, I need help with a doctor consultation or a lab test.');
+const WHATSAPP_MESSAGE_LAB = encodeURIComponent('Hi DocNow, I need help with a lab test.');
 
 export function StickyMobileCTA() {
     const { cartCount } = useCart();
@@ -41,7 +42,7 @@ export function StickyMobileCTA() {
 
                 {/* WhatsApp */}
                 <a
-                    href={`https://wa.me/${WHATSAPP_NUMBER}?text=${WHATSAPP_MESSAGE}`}
+                    href={`https://wa.me/${WHATSAPP_NUMBER}?text=${consultOn ? WHATSAPP_MESSAGE_CONSULT : WHATSAPP_MESSAGE_LAB}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-gray-700 active:bg-gray-100 transition-colors"

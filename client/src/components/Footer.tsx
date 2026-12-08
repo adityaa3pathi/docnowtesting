@@ -66,7 +66,9 @@ export function Footer() {
                             <DocnowLogo href="/" width={196} height={48} imageClassName="max-h-10 md:max-h-12 w-auto" />
                         </div>
                         <p className="text-sm text-muted-foreground font-medium">
-                            Your trusted partner for video doctor consultations and at-home lab tests. Verified doctors, certified labs, fast reports.
+                            {consultOn
+                                ? 'Your trusted partner for video doctor consultations and at-home lab tests. Verified doctors, certified labs, fast reports.'
+                                : 'Your trusted partner for diagnostic and healthcare services. Fast reports, home visits, and certified labs.'}
                         </p>
                     </div>
 

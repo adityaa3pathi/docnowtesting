@@ -2,6 +2,7 @@
 
 import { Footer } from "@/components/Footer";
 import { Card } from "@/components/ui";
+import { useFeature } from "@/contexts/FeaturesContext";
 import {
     Heart,
     Activity,
@@ -95,6 +96,7 @@ const innovationItems = [
 /* ------------------------------------------------------------------ */
 
 export default function AboutPage() {
+    const consultOn = useFeature("consult");
     return (
         <main className="flex flex-col min-h-screen">
 
@@ -109,14 +111,13 @@ export default function AboutPage() {
                         About DocNow Healthcare
                     </p>
                     <h1 className="text-4xl md:text-6xl font-black leading-tight mb-6">
-                        Your Complete Healthcare{" "}
-                        <span className="text-white/80 italic">Partner</span>
+                        {consultOn ? "Your Complete Healthcare" : "Redefining Diagnostic"}{" "}
+                        <span className="text-white/80 italic">{consultOn ? "Partner" : "Excellence"}</span>
                     </h1>
                     <p className="text-lg md:text-xl text-white/85 font-medium max-w-2xl mx-auto leading-relaxed">
-                        At DocNow Healthcare, we bring together verified doctors and certified labs
-                        to deliver comprehensive care. From video consultations with expert physicians
-                        to at-home diagnostic testing, we make quality healthcare accessible,
-                        convenient, and reliable.
+                        {consultOn
+                            ? "At DocNow Healthcare, we bring together verified doctors and certified labs to deliver comprehensive care. From video consultations with expert physicians to at-home diagnostic testing, we make quality healthcare accessible, convenient, and reliable."
+                            : "At DocNow Healthcare, we are committed to elevating the standards of diagnostic care through precision, technology, and uncompromising quality. We believe that accurate diagnostics form the foundation of effective healthcare, and every report we deliver carries our promise of reliability and integrity."}
                     </p>
                 </div>
             </section>
@@ -132,21 +133,21 @@ export default function AboutPage() {
                     </div>
                     <div className="max-w-3xl mx-auto space-y-6 text-center">
                         <p className="text-lg text-muted-foreground font-medium leading-relaxed">
-                            DocNow Healthcare is a comprehensive digital health platform that connects
-                            you with verified doctors for video consultations and certified laboratories
-                            for at-home diagnostic testing. By integrating medical expertise with
-                            advanced technology, we provide a seamless, end-to-end healthcare experience
-                            from the comfort of your home.
+                            {consultOn
+                                ? "DocNow Healthcare is a comprehensive digital health platform that connects you with verified doctors for video consultations and certified laboratories for at-home diagnostic testing. By integrating medical expertise with advanced technology, we provide a seamless, end-to-end healthcare experience from the comfort of your home."
+                                : "DocNow Healthcare is a next-generation diagnostic services platform designed to deliver world-class laboratory testing with unmatched convenience. By integrating certified laboratory networks, advanced diagnostic technologies, and a streamlined digital interface, we provide a comprehensive and dependable healthcare experience."}
                         </p>
                         <p className="text-lg text-muted-foreground font-medium leading-relaxed">
-                            Whether you need to consult a specialist, get a prescription, or book lab
-                            tests, our platform combines convenience with clinical excellence to ensure
-                            you receive the care you deserve.
+                            {consultOn
+                                ? "Whether you need to consult a specialist, get a prescription, or book lab tests, our platform combines convenience with clinical excellence to ensure you receive the care you deserve."
+                                : "Our approach combines medical expertise with operational excellence to ensure every test meets the highest standards of accuracy and quality control."}
                         </p>
                     </div>
                 </div>
             </section>
 
+            {/* Our Services pairs consults with labs: shown only while consult is on. */}
+            {consultOn && (<>
             {/* ── Our Services ─────────────────────────────────────────── */}
             <section className="py-16 md:py-24 bg-accent/30">
                 <div className="container mx-auto px-4 max-w-6xl">
@@ -238,6 +239,7 @@ export default function AboutPage() {
                     </div>
                 </div>
             </section>
+            </>)}
 
             {/* ── Our Expertise ────────────────────────────────────────── */}
             <section className="py-16 md:py-24 bg-accent/30">
