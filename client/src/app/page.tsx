@@ -183,7 +183,9 @@ export default async function Home() {
             badgeIcon={HeartPulse}
             badgeTone="border-rose-100 bg-rose-50 text-rose-700"
             title="Why Choose DOCNOW?"
-            subtitle="Trusted doctors and certified labs, with your privacy protected at every step"
+            subtitle={consult
+              ? 'Trusted doctors and certified labs, with your privacy protected at every step'
+              : 'Trusted by thousands for reliable, convenient diagnostics'}
           />
           <div className={`grid grid-cols-1 gap-6 sm:grid-cols-2 ${consult ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
             {whyChooseUs.filter((f) => consult || f.title !== 'Verified Doctors').map((feature) => (
@@ -210,9 +212,11 @@ export default async function Home() {
               <div className="mb-6 inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 backdrop-blur-sm">
                 <Phone className="h-8 w-8" aria-hidden />
               </div>
-              <h2 className="mb-3 text-2xl font-black sm:text-3xl">Need Help Choosing a Doctor or Test?</h2>
+              <h2 className="mb-3 text-2xl font-black sm:text-3xl">{consult ? 'Need Help Choosing a Doctor or Test?' : 'Need Help Choosing?'}</h2>
               <p className="mx-auto max-w-md font-medium text-white/70">
-                Our medical experts will call you back within 15 minutes to help you pick the right specialist or tests.
+                {consult
+                  ? 'Our medical experts will call you back within 15 minutes to help you pick the right specialist or tests.'
+                  : 'Our medical experts will call you back within 15 minutes to help you select the right tests.'}
               </p>
               <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-xs font-bold uppercase tracking-[0.22em] text-white/80">
                 <Building2 className="h-4 w-4" aria-hidden />
