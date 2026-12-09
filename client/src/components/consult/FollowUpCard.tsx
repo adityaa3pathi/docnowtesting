@@ -18,13 +18,17 @@ interface Props {
     patientId: string;
     /** The family member's own view: they see the follow-up, the booker books it. */
     canBook: boolean;
+    /** The free follow-up is open: the button books that instead (no charge). */
+    freeHref?: string;
+    /** The last IST day the free follow-up can be on (YYYY-MM-DD), with freeHref. */
+    freeUntil?: string;
 }
 
 export function followUpBookHref(doctorId: string, patientId: string) {
     return `/consult/doctors/${doctorId}?patientId=${encodeURIComponent(patientId)}`;
 }
 
-export function FollowUpCard({ followUp, doctorId, doctorName, patientId, canBook }: Props) {
+export function FollowUpCard({ followUp, doctorId, doctorName, patientId, canBook, freeHref, freeUntil }: Props) {
     useEffect(() => {
         if (typeof window === 'undefined') return;
         if (new URL(window.location.href).searchParams.get('followup') === '1') document.getElementById('follow-up')?.scrollIntoView({ block: 'center' });
@@ -43,9 +47,10 @@ export function FollowUpCard({ followUp, doctorId, doctorName, patientId, canBoo
             ) : canBook ? (
                 <>
                     <p className="text-sm text-ink-muted">{doctorName} asked to see you again. We will remind you the day before.</p>
-                    <Link href={followUpBookHref(doctorId, patientId)}
+                    {freeHref && freeUntil && <p className="text-sm font-semibold text-ink">Free if you book a time by {formatFollowUpDay(freeUntil)}.</p>}
+                    <Link href={freeHref ?? followUpBookHref(doctorId, patientId)}
                         className="inline-flex h-10 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        Book follow-up
+                        {freeHref ? 'Book free follow-up' : 'Book follow-up'}
                     </Link>
                 </>
             ) : (

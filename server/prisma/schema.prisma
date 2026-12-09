@@ -132,6 +132,7 @@ model User {
   // Doctor Consultation
   doctorProfile           DoctorProfile?
   consultations           Consultation[]
+  consultQueries          ConsultQuery[]
   familyLinkedPatients    Patient[]                @relation("FamilyLinkedPatients")
   consultationAttachments ConsultationAttachment[]
   patientDocuments        PatientDocument[]
@@ -1133,9 +1134,18 @@ model Consultation {
   // "Consult a Doc now" (P10): booked from an instant request a doctor accepted, starting at once.
   // Its policySnapshot carries the instant rules (full refund until the doctor joins, shorter doctor wait).
   isInstant           Boolean            @default(false)
+  // Free follow-up (Aditya, 2026-12-09): the completed paid visit this booking follows up, always
+  // that original visit (also for the rebook after the doctor missed a follow-up). Booked at no
+  // charge (feePaise 0, confirmed free:), so the doctor earns nothing for it. followUpUntil: the
+  // latest start it may have; a self-serve change of time must stay before it.
+  followUpOfId        String?
+  followUpUntil       DateTime?
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
 
+  followUpOf            Consultation?              @relation("ConsultationFollowUps", fields: [followUpOfId], references: [id])
+  followUps             Consultation[]             @relation("ConsultationFollowUps")
+  followUpQuery         ConsultQuery?
   user                  User                       @relation(fields: [userId], references: [id])
   patient               Patient                    @relation(fields: [patientId], references: [id])
   doctor                DoctorProfile              @relation(fields: [doctorId], references: [id])
@@ -1162,6 +1172,34 @@ model Consultation {
   @@index([status, holdExpiresAt])
   @@index([userId, createdAt])
   @@index([doctorId, startsAt])
+  @@index([followUpOfId])
+}
+
+enum ConsultQueryStatus {
+  OPEN
+  RESOLVED
+}
+
+// A customer's query about a doctor who kept missing their free follow-up (missed the follow-up
+// and the free rebook, or the rebook window ran out). One per original paid visit; staff reply on
+// the manager Queries page and resolve it.
+model ConsultQuery {
+  id             String             @id @default(uuid())
+  consultationId String             @unique
+  userId         String
+  message        String
+  status         ConsultQueryStatus @default(OPEN)
+  reply          String?
+  repliedById    String?
+  repliedAt      DateTime?
+  resolvedAt     DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  consultation Consultation @relation(fields: [consultationId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@index([status, createdAt])
 }
 
 enum ConsultationMoveKind {

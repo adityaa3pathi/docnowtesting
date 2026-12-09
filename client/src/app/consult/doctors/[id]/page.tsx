@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { BadgeCheck, Calendar, ChevronLeft, FileText, FlaskConical, Star, Users, Video } from 'lucide-react';
 import { useApi } from '@/hooks/useApi';
@@ -17,6 +17,8 @@ import { Footer } from '@/components/Footer';
 import type { Slot } from '@/lib/consult/types';
 import { StickyBottomBar } from '@/components/layout/StickyBottomBar';
 import { RatingBadge, ReviewList } from '@/components/consult/reviews';
+import { followUpParams, slotsInWindow } from '@/lib/consult/freeFollowUp';
+import { formatFollowUpDay } from '@/lib/consult/followUp';
 
 const NOTICES: Record<string, string> = {
     slot_gone: 'That time is no longer available. Please pick another.',
@@ -30,6 +32,8 @@ function DoctorPage() {
     const notice = NOTICES[search.get('notice') ?? ''];
     // "Book follow-up" (P12) opens this page for the same person; booking keeps them picked.
     const forPatient = search.get('patientId');
+    // "Book free follow-up": only times inside the free window, and the booking is free.
+    const free = followUpParams(search);
     const { requireAuth } = useAuthGate();
     const doctor = useApi(() => consult.doctor(id), [id]);
     const slotsApi = useApi(() => consult.slots(id), [id]);
@@ -44,7 +48,9 @@ function DoctorPage() {
         return () => clearInterval(t);
     }, [id, setSlots]);
 
-    const slots = useMemo(() => (slotsApi.data ?? []).filter((s) => Date.parse(s.startsAt) > serverNow()), [slotsApi.data]);
+    const freeUntil = free?.until ?? null;
+    // A short list (14 days of one doctor): filtered on each render, no memo needed.
+    const slots = slotsInWindow((slotsApi.data ?? []).filter((s) => Date.parse(s.startsAt) > serverNow()), freeUntil);
     const selected: Slot | undefined = slots.find((s) => s.id === selectedId);
 
     const dropped = Boolean(selectedId && !selected && !slotsApi.loading && slotsApi.data);
@@ -89,7 +95,8 @@ function DoctorPage() {
     const helpsWith = HOME_SPECIALTIES.find((h) => h.match.test(`${d.specialty.slug} ${d.specialty.name}`.toLowerCase()))?.symptoms ?? [];
     const goBook = () => {
         if (!selected) return;
-        requireAuth(() => router.push(`/consult/book?doctorId=${d.id}&slotId=${selected.id}${forPatient ? `&patientId=${encodeURIComponent(forPatient)}` : ''}`));
+        const freeQs = free ? `&followUpOf=${encodeURIComponent(free.followUpOf)}&until=${encodeURIComponent(free.until)}` : '';
+        requireAuth(() => router.push(`/consult/book?doctorId=${d.id}&slotId=${selected.id}${forPatient ? `&patientId=${encodeURIComponent(forPatient)}` : ''}${freeQs}`));
     };
 
     return (
@@ -203,13 +210,19 @@ function DoctorPage() {
                         <Card className="overflow-hidden shadow-raised">
                             <div className="flex items-baseline justify-between gap-3 border-b border-border bg-surface-subtle px-5 py-4 md:px-6">
                                 <span className="text-sm font-medium text-ink-muted">Consultation</span>
-                                <span><span className="text-2xl font-bold tabular-nums text-ink">{formatRupees(d.consultationFee)}</span><span className="text-sm text-ink-muted"> · {d.slotMinutes} min</span></span>
+                                {free ? (
+                                    <span><span className="text-2xl font-bold text-success">Free follow-up</span><span className="text-sm text-ink-muted"> · {d.slotMinutes} min</span></span>
+                                ) : (
+                                    <span><span className="text-2xl font-bold tabular-nums text-ink">{formatRupees(d.consultationFee)}</span><span className="text-sm text-ink-muted"> · {d.slotMinutes} min</span></span>
+                                )}
                             </div>
                             <div className="p-5 md:p-6">
                             <h2 className="flex items-center gap-2 text-xl font-bold text-ink">
                                 <Calendar className="h-5 w-5 text-primary" aria-hidden /> Pick a time
                             </h2>
-                            <p className="mb-4 mt-1 text-sm text-ink-muted">All times are Indian time.</p>
+                            <p className="mb-4 mt-1 text-sm text-ink-muted">
+                                All times are Indian time.{free && ` Your free follow-up can be on any day up to ${formatFollowUpDay(free.until)}.`}
+                            </p>
                             {slotsApi.loading && (
                                 <div className="grid grid-cols-3 gap-2">
                                     {Array.from({ length: 9 }).map((_, i) => <Skeleton key={i} className="h-11" />)}
@@ -218,8 +231,8 @@ function DoctorPage() {
                             {!slotsApi.loading && slotsApi.error && <ErrorState message={slotsApi.error} onRetry={slotsApi.refetch} />}
                             {!slotsApi.loading && !slotsApi.error && slots.length === 0 && (
                                 <EmptyState
-                                    title="No free times in the next 14 days"
-                                    body="This doctor has nothing open right now."
+                                    title={free ? 'No times open before your free follow-up ends' : 'No free times in the next 14 days'}
+                                    body={free ? 'This doctor has nothing open in your free window. Please check again later.' : 'This doctor has nothing open right now.'}
                                     action={<Link href="/consult" className="text-sm font-medium text-primary hover:underline">See other doctors</Link>}
                                 />
                             )}
@@ -228,7 +241,7 @@ function DoctorPage() {
 
                             <div className="mt-5 hidden border-t border-border pt-5 lg:block">
                                 <p className="mb-4 text-sm font-medium text-ink">{selected ? formatIstDateTime(selected.startsAt) : 'Choose a time above'}</p>
-                                <Button size="lg" className="w-full" disabled={!selected} onClick={goBook}>Continue to payment</Button>
+                                <Button size="lg" className="w-full" disabled={!selected} onClick={goBook}>{free ? 'Continue' : 'Continue to payment'}</Button>
                             </div>
                             </div>
                         </Card>

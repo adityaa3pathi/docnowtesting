@@ -175,7 +175,7 @@ export async function reassignBooking(userId: string, consultationId: string, sl
 
 const selfSelect = {
     id: true, status: true, startsAt: true, doctorId: true, slotId: true, patientJoinedAt: true, doctorJoinedAt: true,
-    policySnapshot: true, rescheduleCount: true, refundBasisStartsAt: true, reviewReason: true,
+    policySnapshot: true, rescheduleCount: true, refundBasisStartsAt: true, reviewReason: true, followUpUntil: true,
 } as const;
 
 /**
@@ -197,6 +197,8 @@ export async function selfRescheduleBooking(userId: string, consultationId: stri
     if (!slot || slot.doctorId !== c.doctorId || slot.doctor.status !== 'APPROVED') throw new DoctorError(404, 'Slot not available');
     if (slot.id === c.slotId) throw new DoctorError(400, 'That is already your time. Please pick another.');
     if (slot.startsAt.getTime() <= now.getTime() + minLeadMs(c)) throw new DoctorError(400, 'This time starts too soon. Please pick a later one.');
+    // A free follow-up stays inside its free window.
+    if (c.followUpUntil && slot.startsAt >= c.followUpUntil) throw new DoctorError(400, 'Your free follow-up must stay inside its free window. Please pick an earlier time.');
     if (slot.status !== 'AVAILABLE') throw new DoctorError(409, SLOT_GONE);
 
     const basis = new Date(Math.min((c.refundBasisStartsAt ?? c.startsAt).getTime(), slot.startsAt.getTime()));

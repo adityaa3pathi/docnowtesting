@@ -20,7 +20,10 @@ export function BookingCard({ booking, holdLive }: { booking: BookingView; holdL
                         <p className="truncate font-semibold text-ink">{booking.doctorName}</p>
                         <p className="text-sm text-ink-muted">{booking.specialty}</p>
                     </div>
-                    <Badge tone={info.tone}>{info.label}</Badge>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                        <Badge tone={info.tone}>{info.label}</Badge>
+                        {booking.isFollowUp && <Badge tone="info">Free follow-up</Badge>}
+                    </div>
                 </div>
                 <p className="mt-2 text-sm font-semibold text-ink">{formatIstDateTime(booking.startsAt)}</p>
                 <p className="text-xs text-ink-muted">

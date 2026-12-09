@@ -27,6 +27,7 @@ import { DoctorError } from './doctors.status';
 import { chatReadSchema, chatSendSchema, guestChat, patientChat } from './consultations.chat';
 import { INSTANT, activeInstant, cancelInstant, pollInstant, startInstant } from './consultations.instant';
 import { myAppReview, reviewSchema, saveAppReview, submitDoctorReview } from './consultations.reviews';
+import { QUERY_MAX, raiseFollowUpQuery } from './consultations.freeFollowUp';
 import { getMedicineReminders, getPreferences, preferencesSchema, reminderSwitchSchema, savePreferences, setMedicineReminders } from './consultations.medicineReminders';
 
 const bookingSchema = z.object({
@@ -46,6 +47,8 @@ const bookingSchema = z.object({
     shareConsentVersion: z.string().trim().min(1).max(40).optional(),
     channel: z.enum(['app', 'web']).optional(),
     instantRequestId: z.string().uuid('Invalid request').optional(),
+    // Free follow-up of this completed visit.
+    followUpOf: z.string().uuid('Invalid visit').optional(),
 });
 
 const sharingSchema = z.object({
@@ -318,6 +321,18 @@ consultPatientRoutes.get('/bookings/:id', ...patient, async (req: AuthRequest, r
         if (!id.success) return res.status(404).json({ error: 'Not found' });
         const [booking, consentOnFile] = await Promise.all([getBooking(req.userId!, id.data), signupConsentFor(req.userId!, id.data)]);
         res.json({ ...booking, consentOnFile: consentOnFile !== null });
+    } catch (e) { fail(res, e); }
+});
+
+// Free follow-up: the doctor missed the follow-up and its rebook (or the rebook window ran out).
+const querySchema = z.object({ message: z.string().max(QUERY_MAX * 2, `Keep it under ${QUERY_MAX} characters`) });
+consultPatientRoutes.post('/bookings/:id/follow-up-query', ...patient, rateLimiter(5, 600, 'consult_follow_up_query'), async (req: AuthRequest, res: Response) => {
+    try {
+        const id = z.string().uuid().safeParse(req.params.id);
+        if (!id.success) return res.status(404).json({ error: 'Not found' });
+        const body = querySchema.safeParse(req.body);
+        if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
+        res.status(201).json({ freeFollowUp: await raiseFollowUpQuery(req.userId!, id.data, body.data.message) });
     } catch (e) { fail(res, e); }
 });
 
