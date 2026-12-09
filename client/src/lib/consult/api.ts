@@ -18,6 +18,7 @@ import type {
     DoctorInstantState, InstantAvailability, InstantView,
     AdminInstantLive, AdminInstantOutcomes, AdminInstantRequestDetail, AdminPresenceHours, InstantOutcomeWindow,
     AdminReview, DoctorReviewPage, OwnReview, ReviewKind, ReviewModeration, ReviewPage, ReviewStatus,
+    FreeFollowUp, StaffFollowUpQuery,
 } from './types';
 
 /** Reads the server's clock from every response, so hold countdowns do not depend on the device clock. */
@@ -85,7 +86,7 @@ export const consult = {
     checkPromo: (code: string, slotId: string) => api.post<ConsultPromoQuote>('/consult/promos/check', { code, slotId }).then(data),
     /** Codes this patient can use with this doctor now. */
     promos: (doctorId: string) => api.get<ConsultPromoQuote[]>('/consult/promos', { params: { doctorId } }).then(data),
-    createBooking: (body: { slotId: string; patientId: string; idempotencyKey: string; useWallet?: boolean; expectedWalletPaise?: number; promoCode?: string; expectedDiscountPaise?: number; shareRecord?: boolean; instantRequestId?: string }) =>
+    createBooking: (body: { slotId: string; patientId: string; idempotencyKey: string; useWallet?: boolean; expectedWalletPaise?: number; promoCode?: string; expectedDiscountPaise?: number; shareRecord?: boolean; instantRequestId?: string; followUpOf?: string }) =>
         api.post<CreateBookingResponse>('/consult/bookings', {
             ...body,
             ...(body.shareRecord !== undefined ? { shareConsentVersion: RECORD_SHARE_VERSION, channel: 'web' } : {}),
@@ -112,6 +113,9 @@ export const consult = {
     downloadPrescription: (id: string) =>
         downloadAuthenticatedFile(`/consult/bookings/${id}/prescription.pdf`, 'docnow-prescription.pdf'),
     addTestsToCart: (id: string) => api.post<CartAddResult>(`/consult/bookings/${id}/recommended-tests/cart`).then(data),
+    /** The doctor kept missing the free follow-up: the booker's query (once per visit). */
+    raiseFollowUpQuery: (id: string, message: string) =>
+        api.post<{ freeFollowUp: FreeFollowUp | null }>(`/consult/bookings/${id}/follow-up-query`, { message }).then(data),
     /** Rate the doctor: once, within 48 h of the end. */
     review: (id: string, body: { rating: number; text?: string }) => api.post<OwnReview>(`/consult/bookings/${id}/review`, body).then(data),
     doctorReviews: (doctorId: string, page = 1) => api.get<ReviewPage>(`/consult/doctors/${doctorId}/reviews`, { params: { page } }).then(data),
@@ -209,6 +213,10 @@ export const manager = {
         api.get<AttendanceReport>('/manager/consult/attendance', { params: range }).then(data),
     downloadAttendanceCsv: (range: { from: string; to: string }) =>
         downloadAuthenticatedFile(`/manager/consult/attendance.csv?${new URLSearchParams(range)}`, `consult-no-shows-${range.from}-to-${range.to}.csv`),
+    followUpQueries: (status: 'OPEN' | 'RESOLVED') =>
+        api.get<{ items: StaffFollowUpQuery[]; openCount: number }>('/manager/consult/follow-up-queries', { params: { status } }).then(data),
+    replyToFollowUpQuery: (id: string, body: { reply?: string; resolve?: boolean }) =>
+        api.post<StaffFollowUpQuery>(`/manager/consult/follow-up-queries/${id}/reply`, body).then(data),
 };
 
 // ── Admin ───────────────────────────────────────────────

@@ -21,6 +21,7 @@ import {
     Building2,
     FileText,
     UserX,
+    MessageSquareWarning,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/contexts/AuthContext';
@@ -49,6 +50,7 @@ const navItems: NavItem[] = [
     { id: 'callbacks', label: 'Callbacks', icon: PhoneCall, href: '/manager/callbacks' },
     { id: 'corporate-inquiries', label: 'Corporate Inquiries', icon: Building2, href: '/manager/corporate-inquiries' },
     { id: 'consult-attendance', label: 'Consult No-shows', icon: UserX, href: '/manager/consult-attendance', feature: 'consult' },
+    { id: 'follow-up-queries', label: 'Follow-up Queries', icon: MessageSquareWarning, href: '/manager/follow-up-queries', feature: 'consult' },
     { id: 'settings', label: 'Settings', icon: Settings, href: '/manager/settings' },
 ];
 

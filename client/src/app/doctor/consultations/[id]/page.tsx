@@ -130,6 +130,12 @@ export default function DoctorConsultationRoomPage({ params }: { params: Promise
                         <p className="text-sm font-semibold text-foreground">
                             {formatIstDateTime(record.startsAt)} to {formatIstTime(record.slot.endsAt)} (Indian time)
                         </p>
+                        {record.isFollowUp && (
+                            <p className="text-sm text-foreground">
+                                <Badge tone="info" className="mr-2">Follow-up</Badge>
+                                {record.followUpOf ? <>Free follow-up of the visit on {formatIstDateTime(record.followUpOf.startsAt)}</> : 'Free follow-up of an earlier visit'}
+                            </p>
+                        )}
                         {record.isInstant && (
                             <p className="text-sm text-foreground">
                                 <Badge tone="info" className="mr-2">Instant</Badge>

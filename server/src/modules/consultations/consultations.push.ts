@@ -18,6 +18,7 @@ import { prisma } from '../../db';
 import { consultMessageScope, type MessageScope } from '../../services/featureFlags';
 import { deliverPush, pushDisabled, sendViaExpo, type ExpoMessage, type ExpoSend, type PushChannelId } from '../../services/expoPush';
 import { logger } from '../../utils/logger';
+import { doctorMissed } from './consultations.freeFollowUp';
 import { claim, dueNotices, LOOKBACK_MS, noticeKey, type AnyRecipient, type NoticeKind } from './consultations.notifications';
 import { isSelf } from './consultations.family';
 import { doctorTitle } from './doctors.types';
@@ -37,6 +38,9 @@ const select = {
     slot: { select: { endsAt: true } },
     doctor: { select: { displayName: true, userId: true } },
     refunds: { where: { reason: 'DOCTOR_NO_SHOW' }, select: { amountPaise: true } },
+    followUpOfId: true,
+    // Whether a free rebook is still left after this miss (one miss: yes; a second: a query instead).
+    followUpOf: { select: { followUps: { select: { status: true, cancelReason: true } } } },
     prescriptions: { where: { voidedAt: null }, select: { id: true, recommendedTests: true, version: true }, take: 1 },
     patient: { select: { name: true, relation: true, phone: true, linkedUserId: true, linkDeclinedAt: true } },
     user: { select: { name: true } },
@@ -153,8 +157,19 @@ export function pushMessage(kind: PushKind, to: AnyRecipient, c: PushRow): Consu
                     ? { title: 'Your patient is waiting', body: `Your ${at} patient has joined the room.`, channelId: 'teleconsult-call' }
                     : { title: `${dr} is waiting`, body: 'Your doctor is in the room. Tap to join now.', channelId: 'teleconsult-call' };
             case 'DOCTOR_NO_SHOW': {
-                const rupees = (c.refunds.reduce((s, r) => s + r.amountPaise, 0) / 100).toFixed(2);
-                return { title: 'Your doctor could not join', body: `We are sorry. A refund of Rs. ${rupees} is on its way.`, channelId: 'reminders' };
+                const paise = c.refunds.reduce((s, r) => s + r.amountPaise, 0);
+                // A free follow-up has nothing to refund: the booking page offers the free rebook.
+                if (paise === 0) {
+                    return {
+                        title: 'Your doctor could not join',
+                        body: !c.followUpOfId ? 'We are sorry. Tap to see your booking.'
+                            : (c.followUpOf?.followUps.filter(doctorMissed).length ?? 0) >= 2
+                                ? 'We are sorry. Tap to tell us what happened and our team will get back to you.'
+                                : `We are sorry. Tap to book your free follow-up with ${dr} again.`,
+                        channelId: 'reminders',
+                    };
+                }
+                return { title: 'Your doctor could not join', body: `We are sorry. A refund of Rs. ${(paise / 100).toFixed(2)} is on its way.`, channelId: 'reminders' };
             }
             case 'REVIEW_REQUEST':
                 return { title: 'How was your consultation?', body: `Rate ${dr} in one tap.`, channelId: 'reminders' };

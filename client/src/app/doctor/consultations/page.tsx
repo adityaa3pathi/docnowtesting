@@ -29,7 +29,10 @@ function Row({ item }: { item: DoctorConsultationItem }) {
                 <p className="text-sm font-semibold text-foreground">{formatIstDateTime(item.startsAt)} to {formatIstTime(item.endsAt)}</p>
                 <p className="text-xs text-muted-foreground">{item.isInstant ? `Instant ${TYPE_LABEL[item.type].toLowerCase()}` : TYPE_LABEL[item.type]} consultation</p>
             </div>
-            <Badge tone={info.tone}>{info.label}</Badge>
+            <div className="flex shrink-0 flex-col items-end gap-1">
+                <Badge tone={info.tone}>{info.label}</Badge>
+                {item.isFollowUp && <Badge tone="info">Follow-up</Badge>}
+            </div>
         </Link>
     );
 }

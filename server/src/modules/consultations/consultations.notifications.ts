@@ -232,7 +232,9 @@ export async function sendDueNotices(deps: Deps = {}) {
     let failed = 0;
     for (const c of rows) {
         const deliveries: { kind: string; to: AnyRecipient; mobile: string; language: string; body: string[]; path: string }[] = [
-            ...dueNotices(c, now).map(([kind, to]) => ({
+            // The doctor-no-show template says a refund is on its way: not for a free follow-up
+            // (nothing to refund); the push tells them to book it again instead.
+            ...dueNotices(c, now).filter(([kind]) => !(kind === 'DOCTOR_NO_SHOW' && c.refunds.length === 0)).map(([kind, to]) => ({
                 kind, to, mobile: to === 'doctor' ? c.doctor.user.mobile : c.user.mobile, language: LANGUAGE, ...message(kind, to, c),
             })),
             ...dueFamilyNotices(c, now)

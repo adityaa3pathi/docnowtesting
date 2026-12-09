@@ -23,6 +23,7 @@ import { overallRefundStatus } from './consultations.refunds';
 import { INSTANT, claimInstantSlot, instantForBooking, instantRules } from './consultations.instant';
 import { bookingReviewState } from './consultations.reviews';
 import { followUpView } from './consultations.followUps';
+import { claimFreeFollowUp, freeFollowUpView } from './consultations.freeFollowUp';
 
 export const MAX_OPEN_HOLDS_PER_USER = 3;
 export const MAX_OPEN_HOLDS_PER_DOCTOR = 1;
@@ -56,6 +57,11 @@ export type BookingInput = {
     shareMeta?: ShareMeta;
     /** Paying for an instant consult a doctor accepted: the slot is that request's slot at "now". */
     instantRequestId?: string;
+    /**
+     * Free follow-up of this completed visit (same doctor, same person, inside its window). Booked
+     * at no charge and confirmed at once; no wallet, promo or instant with it.
+     */
+    followUpOf?: string;
 };
 
 /** The wallet balance changed between showing it and booking (another tab spent it). */
@@ -140,10 +146,15 @@ export async function createBooking(input: BookingInput, deps: BookingDeps = {})
     const now = (deps.now ?? (() => new Date()))();
     // The wallet choice and promo code are part of the request; left out when unused, so older hashes still match.
     const promoCode = normalizeCode(input.promoCode);
-    const requestHash = createHash('sha256').update(`${input.slotId}|${input.patientId}${input.useWallet ? '|wallet' : ''}${promoCode ? `|promo:${promoCode}` : ''}${input.instantRequestId ? `|instant:${input.instantRequestId}` : ''}`).digest('hex');
+    const requestHash = createHash('sha256').update(`${input.slotId}|${input.patientId}${input.useWallet ? '|wallet' : ''}${promoCode ? `|promo:${promoCode}` : ''}${input.instantRequestId ? `|instant:${input.instantRequestId}` : ''}${input.followUpOf ? `|followup:${input.followUpOf}` : ''}`).digest('hex');
 
     const repeated = await existingBooking(db, input, requestHash);
     if (repeated) return syncSharing(db, input, repeated, now);
+
+    const followUpOf = input.followUpOf ?? null;
+    if (followUpOf && (input.useWallet || promoCode || input.instantRequestId)) {
+        throw new DoctorError(400, 'A free follow-up needs no wallet, promo code or instant request');
+    }
 
     const patient = await db.patient.findFirst({ where: { id: input.patientId, userId: input.userId }, select: { id: true, relation: true } });
     if (!patient) throw new DoctorError(404, 'Not found');
@@ -179,8 +190,9 @@ export async function createBooking(input: BookingInput, deps: BookingDeps = {})
     if (!instant && slot.status === 'BLOCKED') throw new DoctorError(409, SLOT_TAKEN);
     if (!instant && slot.status === 'BOOKED') await releaseStaleHold(db, razorpay, slot.id, now);
 
-    const feePaise = toPaise(slot.doctor.consultationFee);
-    if (feePaise <= 0) throw new DoctorError(400, 'This doctor has no fee set');
+    // A free follow-up costs nothing and earns the doctor nothing (it was covered by the visit's fee).
+    const feePaise = followUpOf ? 0 : toPaise(slot.doctor.consultationFee);
+    if (!followUpOf && feePaise <= 0) throw new DoctorError(400, 'This doctor has no fee set');
     // Instant: held until the pay-by time the patient sees, plus the grace for a payment already under
     // way (the matcher frees the doctor at the same moment, so the reconciler never expires it earlier).
     const holdExpiresAt = instant
@@ -191,6 +203,10 @@ export async function createBooking(input: BookingInput, deps: BookingDeps = {})
     let consultation;
     try {
         consultation = await db.$transaction(async (tx) => {
+            // Locks the visit and re-checks its window first, so two tabs can't both take the free visit.
+            const followUpUntil = followUpOf
+                ? await claimFreeFollowUp(tx, { userId: input.userId, patientId: patient.id, rootId: followUpOf, doctorId: slot.doctorId, startsAt: slot.startsAt }, now)
+                : null;
             if (!instant && !(await holdSlot(tx, slot.id))) throw new DoctorError(409, SLOT_TAKEN);
             const promo = promoCode
                 ? await takePromo(tx, { userId: input.userId, code: promoCode, doctor: { id: slot.doctorId, specialtyId: slot.doctor.specialtyId }, feePaise, now })
@@ -224,6 +240,8 @@ export async function createBooking(input: BookingInput, deps: BookingDeps = {})
                     guestToken: randomUUID(),
                     isCaregiverJoined: forFamily && (input.isCaregiverJoined ?? true),
                     isInstant: !!instant,
+                    followUpOfId: followUpOf,
+                    followUpUntil,
                     ...(reportIds.length ? { attachedReports: { create: reportIds.map((reportId) => ({ reportId })) } } : {}),
                 },
             });
@@ -234,7 +252,7 @@ export async function createBooking(input: BookingInput, deps: BookingDeps = {})
             if (promo) await recordPromoUse(tx, input.userId, promo.promoCodeId, created.id);
             if (walletPaise === 0) {
                 if (cardDuePaise(created) > 0) return created;
-                // The promo made it free: confirmed here, nothing to pay.
+                // A promo or a free follow-up made it free: confirmed here, nothing to pay.
                 if (!(await confirmPending(tx, created.id, freeConfirmation(created.id), now))) throw new Error('Free booking could not be confirmed');
                 return tx.consultation.findUniqueOrThrow({ where: { id: created.id } });
             }
@@ -326,6 +344,10 @@ function toView(c: BookingRow) {
         rxStatus,
         type: c.type,
         isInstant: c.isInstant,
+        // A free follow-up of an earlier visit (the doctor sees it marked too).
+        isFollowUp: c.followUpOfId !== null,
+        followUpOfId: c.followUpOfId,
+        followUpUntil: c.followUpUntil,
         // Waiting room: who the doctor is, whether they are in, and when the delay options and the
         // automatic doctor no-show refund begin (both from the rules saved with the booking).
         doctorPhotoUrl: c.doctor.photoUrl,
@@ -363,6 +385,7 @@ function familyView(c: BookingRow, linked: boolean) {
         endsAt: base.endsAt,
         type: base.type,
         isInstant: base.isInstant,
+        isFollowUp: base.isFollowUp,
         doctorId: base.doctorId,
         doctorName: base.doctorName,
         doctorPhotoUrl: base.doctorPhotoUrl,
@@ -414,7 +437,10 @@ export async function getBooking(userId: string, consultationId: string, db: Pri
     const review = () => bookingReviewState(c, { db });
     const followUp = () => followUpView(c, db);
     if (access.kind === 'booker') {
-        return { ...toView(c), attachments: await documents(), recordSharing: await recordSharingView(c, db), review: await review(), followUp: await followUp() };
+        return {
+            ...toView(c), attachments: await documents(), recordSharing: await recordSharingView(c, db), review: await review(), followUp: await followUp(),
+            freeFollowUp: await freeFollowUpView(c, db),
+        };
     }
     if (c.status === 'PENDING_PAYMENT' || c.status === 'EXPIRED') throw new DoctorError(404, 'Not found');
     if (access.kind === 'family-pending') return familyView(c, false);

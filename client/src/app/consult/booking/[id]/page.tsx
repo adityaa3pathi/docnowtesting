@@ -23,6 +23,8 @@ import { PatientPrescription } from '@/components/consult/PatientPrescription';
 import { RecordSharingCard } from '@/components/consult/RecordSharingCard';
 import { RateDoctorCard } from '@/components/consult/RateDoctorCard';
 import { FollowUpCard } from '@/components/consult/FollowUpCard';
+import { FreeFollowUpCard } from '@/components/consult/FreeFollowUpCard';
+import { freeFollowUpHref } from '@/lib/consult/freeFollowUp';
 import { MedicineRemindersCard } from '@/components/consult/MedicineRemindersCard';
 import { ConfirmingNotice, PaymentStatus } from '@/components/consult/PaymentStatus';
 import { ErrorState, LoadingBlock } from '@/components/consult/States';
@@ -162,7 +164,7 @@ function BookingDetail() {
             startsAt={booking.startsAt}
             endsAt={booking.endsAt}
             personName={booking.patientName}
-            {...bookedPriceLines(booking, formatPaise)}
+            {...(booking.isFollowUp ? { amountLabel: 'Free follow-up', amount: formatPaise(0) } : bookedPriceLines(booking, formatPaise))}
         />
     );
     const paidButUnsettled = booking.status === 'PENDING_PAYMENT' && (booking.paymentCaptured || flow.paidHere);
@@ -274,7 +276,13 @@ function BookingDetail() {
                             )}
                             {booking.followUp && booking.familyAccess !== 'pending' && (
                                 <FollowUpCard followUp={booking.followUp} doctorId={booking.doctorId} doctorName={booking.doctorName}
-                                    patientId={booking.patientId} canBook={!booking.familyAccess} />
+                                    patientId={booking.patientId} canBook={!booking.familyAccess}
+                                    {...(booking.freeFollowUp?.state === 'AVAILABLE' ? { freeHref: freeFollowUpHref(booking.freeFollowUp), freeUntil: booking.freeFollowUp.until } : {})} />
+                            )}
+                            {/* Booker only (the server leaves it out for family): free visit, rebook, or query. */}
+                            {booking.freeFollowUp && !(booking.freeFollowUp.state === 'AVAILABLE' && booking.followUp && !booking.followUp.booked && !booking.familyAccess) && (
+                                <FreeFollowUpCard freeFollowUp={booking.freeFollowUp} doctorName={booking.doctorName} bookingId={booking.consultationId}
+                                    onChange={() => void flow.refetch()} />
                             )}
                         </>
                     )}

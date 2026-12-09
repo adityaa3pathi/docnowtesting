@@ -180,6 +180,43 @@ export interface BookingView extends CreateBookingResponse {
     review?: BookingReviewState;
     /** P12: the follow-up the doctor asked for, once the visit is completed (detail view). */
     followUp?: BookingFollowUp | null;
+    /** A free follow-up of an earlier visit (`followUpOfId`), to start before `followUpUntil`. */
+    isFollowUp?: boolean;
+    followUpOfId?: string | null;
+    followUpUntil?: string | null;
+    /** The booker's free follow-up for this visit (or the visit this follows up); detail view only. */
+    freeFollowUp?: FreeFollowUp | null;
+}
+
+export interface FollowUpQuery {
+    status: 'OPEN' | 'RESOLVED';
+    message: string;
+    reply: string | null;
+    createdAt: string;
+    repliedAt: string | null;
+    resolvedAt: string | null;
+}
+
+/**
+ * The free follow-up: one free visit with the same doctor within 7 days; if the doctor misses it,
+ * one free rebook within 30 days; if the doctor misses that too (or 30 days pass), a query.
+ */
+export type FreeFollowUp = { visitId: string; doctorId: string; patientId: string } & (
+    | { state: 'AVAILABLE'; kind: 'FREE' | 'REBOOK'; until: string; untilAt: string; doctorMissedAt: string | null }
+    | { state: 'BOOKED'; kind: 'FREE' | 'REBOOK'; booked: { consultationId: string; startsAt: string } }
+    | { state: 'USED'; consultationId: string }
+    | { state: 'EXPIRED'; until: string }
+    | { state: 'QUERY'; reason: 'MISSED_TWICE' | 'REBOOK_EXPIRED'; canRaiseQuery: boolean; query: FollowUpQuery | null }
+);
+
+/** Staff view of one query (manager Queries page). */
+export interface StaffFollowUpQuery extends FollowUpQuery {
+    id: string;
+    visit: { consultationId: string; startsAt: string };
+    doctor: { id: string; name: string };
+    patientName: string;
+    booker: { name: string | null; mobile: string };
+    followUps: { consultationId: string; status: ConsultationStatus; startsAt: string; doctorMissed: boolean }[];
 }
 
 /** The doctor's follow-up on a completed visit, and the next visit with them once it is booked. */
@@ -607,6 +644,8 @@ export interface DoctorConsultationItem {
     status: ConsultationStatus;
     type: ConsultationType;
     isInstant?: boolean;
+    /** A free follow-up of an earlier visit with this doctor. */
+    isFollowUp?: boolean;
     patientName: string;
 }
 
@@ -622,6 +661,9 @@ export interface DoctorConsultationRecord {
     /** Instant consults: what the patient typed when asking for a doctor now. */
     isInstant?: boolean;
     instantReason?: string | null;
+    /** A free follow-up: the earlier visit with this doctor it follows up. */
+    isFollowUp?: boolean;
+    followUpOf?: { consultationId: string; startsAt: string } | null;
     startsAt: string;
     slot: { endsAt: string };
     patient: {

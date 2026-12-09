@@ -23,6 +23,7 @@ import { ErrorState, LoadingBlock } from '@/components/consult/States';
 import { Button, Card, Notice } from '@/components/ui';
 import { Footer } from '@/components/Footer';
 import type { ConsultPromoQuote, DoctorPublicProfile, Slot } from '@/lib/consult/types';
+import { followUpParams } from '@/lib/consult/freeFollowUp';
 
 /** The people list carries the health snapshot too; the picker only needs the basics. */
 type BookPerson = Person & HealthPerson;
@@ -39,6 +40,9 @@ function BookPage() {
     const slotId = params.get('slotId');
     // A follow-up (P12) is booked for the same person as the visit it follows.
     const wantedPatientId = params.get('patientId');
+    // Free follow-up of an earlier visit: same person, nothing to pay (the server checks the window).
+    const free = followUpParams(params);
+    const freeQs = free ? `&followUpOf=${encodeURIComponent(free.followUpOf)}&until=${encodeURIComponent(free.until)}` : '';
     const { isAuthenticated, isInitialized } = useAuth();
     const { openAuthDialog } = useAuthGate();
 
@@ -91,8 +95,8 @@ function BookPage() {
     }, [isInitialized, isAuthenticated]);
 
     const backToDoctor = useCallback(
-        (notice: string) => router.replace(doctorId ? `/consult/doctors/${doctorId}?notice=${notice}${wantedPatientId ? `&patientId=${encodeURIComponent(wantedPatientId)}` : ''}` : '/consult'),
-        [router, doctorId, wantedPatientId]
+        (notice: string) => router.replace(doctorId ? `/consult/doctors/${doctorId}?notice=${notice}${wantedPatientId ? `&patientId=${encodeURIComponent(wantedPatientId)}` : ''}${freeQs}` : '/consult'),
+        [router, doctorId, wantedPatientId, freeQs]
     );
 
     useEffect(() => {
@@ -119,7 +123,9 @@ function BookPage() {
                     backToDoctor('slot_gone');
                     return;
                 }
-                const list = sortPeople((ppl.data as BookPerson[]) || []);
+                const all = sortPeople((ppl.data as BookPerson[]) || []);
+                // A free follow-up is for the person of the visit only.
+                const list = free ? all.filter((p) => p.id === wantedPatientId) : all;
                 setDoctor(d);
                 setSlot(found);
                 setPeople(list);
@@ -133,7 +139,7 @@ function BookPage() {
         return () => {
             alive = false;
         };
-    }, [isInitialized, isAuthenticated, doctorId, slotId, router, backToDoctor, wantedPatientId]);
+    }, [isInitialized, isAuthenticated, doctorId, slotId, router, backToDoctor, wantedPatientId, free?.followUpOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
     async function pay() {
         if (!slot || !personId || busy) return;
@@ -144,18 +150,22 @@ function BookPage() {
         setBusy(true);
         setProblem(null);
         const fee = Math.round((doctor?.consultationFee ?? 0) * 100);
-        const shown = consultPrice(fee, walletBalancePaise ?? 0, useWallet, promo?.discountPaise);
-        const withWallet = shown.walletPaise > 0;
+        const shown = consultPrice(fee, walletBalancePaise ?? 0, !free && useWallet, free ? undefined : promo?.discountPaise);
+        const withWallet = !free && shown.walletPaise > 0;
+        const withPromo = !free && promo;
         // How it is paid is part of the attempt: a different wallet choice or code is a new booking key.
-        const variant = [withWallet ? 'wallet' : '', promo ? `promo-${promo.code}` : ''].filter(Boolean).join('-');
+        const variant = free ? `followup-${free.followUpOf}` : [withWallet ? 'wallet' : '', promo ? `promo-${promo.code}` : ''].filter(Boolean).join('-');
         try {
             const res = await consult.createBooking({
                 slotId: slot.id, patientId: personId, idempotencyKey: attemptKey(slot.id, personId, variant),
                 ...(withWallet ? { useWallet: true, expectedWalletPaise: shown.walletPaise } : {}),
-                ...(promo ? { promoCode: promo.code, expectedDiscountPaise: shown.discountPaise } : {}),
+                ...(withPromo ? { promoCode: withPromo.code, expectedDiscountPaise: shown.discountPaise } : {}),
+                ...(free ? { followUpOf: free.followUpOf } : {}),
                 shareRecord,
             });
             saveBooking({ id: res.consultationId, slotId: slot.id, patientId: personId });
+            // A free follow-up is final at once: a later free booking (after a cancel) needs a fresh key.
+            if (free) forgetAttemptKey(slot.id, personId, variant);
             // Paid in full from the wallet: already confirmed, nothing to open.
             router.push(res.status === 'CONFIRMED' ? `/consult/booking/${res.consultationId}` : `/consult/booking/${res.consultationId}?pay=1`);
         } catch (e) {
@@ -252,13 +262,15 @@ function BookPage() {
         );
     }
 
-    const price = consultPrice(Math.round(doctor.consultationFee * 100), walletBalancePaise ?? 0, useWallet, promo?.discountPaise);
+    const price = free
+        ? { feePaise: 0, discountPaise: 0, walletPaise: 0, payPaise: 0 }
+        : consultPrice(Math.round(doctor.consultationFee * 100), walletBalancePaise ?? 0, useWallet, promo?.discountPaise);
     const reduced = price.discountPaise > 0 || price.walletPaise > 0;
 
     return (
         <>
             <main className="mx-auto w-full max-w-2xl px-4 py-6 pb-16">
-                <Link href={`/consult/doctors/${doctor.id}`} className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline">
+                <Link href={`/consult/doctors/${doctor.id}${free && wantedPatientId ? `?patientId=${encodeURIComponent(wantedPatientId)}${freeQs}` : ''}`} className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline">
                     <ChevronLeft className="h-4 w-4" aria-hidden />
                     Change time
                 </Link>
@@ -270,11 +282,11 @@ function BookPage() {
                     <li className="flex items-center gap-1.5 text-ink-muted"><CheckCircle2 className="h-4 w-4 text-success" aria-hidden />Time</li>
                     <li aria-hidden className="h-px w-6 bg-border" />
                     <li aria-current="step" className="flex items-center gap-1.5 font-medium text-ink">
-                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] text-on-primary" aria-hidden>3</span>Review and pay
+                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] text-on-primary" aria-hidden>3</span>{free ? 'Review and book' : 'Review and pay'}
                     </li>
                 </ol>
 
-                <h1 className="mt-6 text-2xl font-bold text-ink md:text-3xl">Review and pay</h1>
+                <h1 className="mt-6 text-2xl font-bold text-ink md:text-3xl">{free ? 'Review your free follow-up' : 'Review and pay'}</h1>
 
                 {/* Booking Summary Card */}
                 <Card className="mt-6">
@@ -283,16 +295,16 @@ function BookPage() {
                         specialty={doctor.specialty.name}
                         startsAt={slot.startsAt}
                         endsAt={slot.endsAt}
-                        lines={priceLines(price, formatPaise, promo?.code)}
-                        amountLabel={reduced ? 'To pay now' : 'Fee'}
+                        lines={free ? undefined : priceLines(price, formatPaise, promo?.code)}
+                        amountLabel={free ? 'Free follow-up' : reduced ? 'To pay now' : 'Fee'}
                         amount={formatPaise(price.payPaise)}
                     />
                 </Card>
 
-                <PromoBox doctorId={doctor.id} slotId={slot.id} applied={promo} onChange={setPromo} />
+                {!free && <PromoBox doctorId={doctor.id} slotId={slot.id} applied={promo} onChange={setPromo} />}
 
                 {/* DocNow wallet: shown only when there is money in it */}
-                {(walletBalancePaise ?? 0) > 0 && (
+                {!free && (walletBalancePaise ?? 0) > 0 && (
                     <Card className="mt-6 p-4">
                         <label className="flex cursor-pointer items-start gap-3">
                             <input
@@ -323,7 +335,12 @@ function BookPage() {
                     <h2 className="mb-4 flex items-center gap-2 text-lg font-bold text-ink">
                         <Users className="h-5 w-5 text-ink-subtle" aria-hidden /> Who is this consultation for?
                     </h2>
-                    <PersonPicker people={people} value={personId} onChange={choosePerson} onAdd={() => setAddOpen(true)} />
+                    {free ? (
+                        people[0] ? <p className="font-semibold text-ink">{people[0].name}</p>
+                            : <p className="text-sm text-ink-muted">This free follow-up is for the person of the earlier visit, who is no longer in your profile.</p>
+                    ) : (
+                        <PersonPicker people={people} value={personId} onChange={choosePerson} onAdd={() => setAddOpen(true)} />
+                    )}
                 </Card>
 
                 {/* Never-answered allergies: ask once here (skippable), so the doctor isn't left guessing. */}
@@ -384,6 +401,7 @@ function BookPage() {
                 <Button size="lg" className="mt-6 w-full" disabled={!personId} loading={busy} onClick={pay}>
                     {busy
                         ? price.payPaise === 0 ? 'Booking' : 'Getting your payment ready'
+                        : free ? 'Book free follow-up'
                         : price.payPaise > 0 ? `Pay ${formatPaise(price.payPaise)}`
                         : price.walletPaise > 0 ? `Book · ${formatPaise(price.walletPaise)} from wallet` : 'Book · nothing to pay'}
                 </Button>
@@ -392,7 +410,8 @@ function BookPage() {
                 <div className="mt-3 flex items-center justify-center gap-2 text-sm text-ink-muted">
                     <Lock className="h-4 w-4 text-ink-subtle" aria-hidden />
                     <span>
-                        {price.payPaise > 0 ? 'Secured by Razorpay · Your time is held while you pay'
+                        {free ? 'Free follow-up with the same doctor · Confirmed at once'
+                            : price.payPaise > 0 ? 'Secured by Razorpay · Your time is held while you pay'
                             : price.walletPaise > 0 ? 'Paid from your DocNow wallet · Confirmed at once' : 'Covered by your promo code · Confirmed at once'}
                     </span>
                 </div>

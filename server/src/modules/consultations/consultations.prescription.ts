@@ -68,6 +68,8 @@ export async function getDoctorRecord(doctorId: string, consultationId: string) 
             id: true, status: true, type: true, startsAt: true, patientJoinedAt: true, doctorJoinedAt: true, slot: { select: { endsAt: true } },
             // Instant consults: what the patient typed when asking for a doctor now.
             isInstant: true, instantRequest: { select: { reason: true } },
+            // Free follow-up: the visit it follows up (this doctor's, same patient).
+            followUpOf: { select: { id: true, startsAt: true } },
             patient: {
                 select: {
                     name: true, age: true, gender: true, relation: true, preferredLanguage: true,
@@ -94,9 +96,11 @@ export async function getDoctorRecord(doctorId: string, consultationId: string) 
     const documents = await attachmentsFor(c.id);
     const voided = prescriptions.filter((p) => p.voidedAt);
     const forFamily = !isSelf(c.patient.relation);
-    const { instantRequest, note, ...fields } = rest;
+    const { instantRequest, note, followUpOf, ...fields } = rest;
     return {
         ...fields,
+        isFollowUp: followUpOf !== null,
+        followUpOf: followUpOf && { consultationId: followUpOf.id, startsAt: followUpOf.startsAt },
         note: note && noteOut(note),
         // The days the follow-up date picker allows (IST, YYYY-MM-DD).
         followUpRange: followUpRange(c.startsAt, new Date()),
