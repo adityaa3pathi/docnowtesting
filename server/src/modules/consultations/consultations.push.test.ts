@@ -80,8 +80,12 @@ describe('message content', () => {
     it('doctor no-show: the refund when there is one, the free rebook on a free follow-up', () => {
         expect(pushMessage('DOCTOR_NO_SHOW', 'patient', row({ status: 'NO_SHOW_DOCTOR', refunds: [{ amountPaise: 50000 }] })).body)
             .toBe('We are sorry. A refund of Rs. 500.00 is on its way.');
-        expect(pushMessage('DOCTOR_NO_SHOW', 'patient', row({ status: 'NO_SHOW_DOCTOR', followUpOfId: 'v-1' })).body)
+        const missed = { status: 'NO_SHOW_DOCTOR', cancelReason: null };
+        expect(pushMessage('DOCTOR_NO_SHOW', 'patient', row({ status: 'NO_SHOW_DOCTOR', followUpOfId: 'v-1', followUpOf: { followUps: [missed] } } as Partial<PushRow>)).body)
             .toBe('We are sorry. Tap to book your free follow-up with Dr. Mehta again.');
+        // The rebook was missed too: no more free visits, a query instead.
+        expect(pushMessage('DOCTOR_NO_SHOW', 'patient', row({ status: 'NO_SHOW_DOCTOR', followUpOfId: 'v-1', followUpOf: { followUps: [missed, missed] } } as Partial<PushRow>)).body)
+            .toBe('We are sorry. Tap to tell us what happened and our team will get back to you.');
     });
 
     it('sends prescriptions on the clinical channel, linking to the prescription', () => {

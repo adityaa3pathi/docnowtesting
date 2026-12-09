@@ -229,6 +229,8 @@ async function applyOnce(db: PrismaClient, input: CleanupInput & { confirm: numb
                 await tx.promoCode.updateMany({ where: { id: promoCodeId, redeemedCount: { gte: n } }, data: { redeemedCount: { decrement: n } } });
             }
             await tx.instantRequest.deleteMany({ where });
+            // Free follow-up queries point at the visit with a RESTRICT key.
+            await tx.consultQuery.deleteMany({ where });
             // Notes, notifications, reminder plans, consents, record-share history, attached reports and
             // attachment rows go with the consultation (ON DELETE CASCADE). HealthRecordAccess has no
             // foreign key and stays: it is the audit trail of who opened whose records.

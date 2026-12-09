@@ -18,6 +18,7 @@ import { prisma } from '../../db';
 import { consultMessageScope, type MessageScope } from '../../services/featureFlags';
 import { deliverPush, pushDisabled, sendViaExpo, type ExpoMessage, type ExpoSend, type PushChannelId } from '../../services/expoPush';
 import { logger } from '../../utils/logger';
+import { doctorMissed } from './consultations.freeFollowUp';
 import { claim, dueNotices, LOOKBACK_MS, noticeKey, type AnyRecipient, type NoticeKind } from './consultations.notifications';
 import { isSelf } from './consultations.family';
 import { doctorTitle } from './doctors.types';
@@ -38,6 +39,8 @@ const select = {
     doctor: { select: { displayName: true, userId: true } },
     refunds: { where: { reason: 'DOCTOR_NO_SHOW' }, select: { amountPaise: true } },
     followUpOfId: true,
+    // Whether a free rebook is still left after this miss (one miss: yes; a second: a query instead).
+    followUpOf: { select: { followUps: { select: { status: true, cancelReason: true } } } },
     prescriptions: { where: { voidedAt: null }, select: { id: true, recommendedTests: true, version: true }, take: 1 },
     patient: { select: { name: true, relation: true, phone: true, linkedUserId: true, linkDeclinedAt: true } },
     user: { select: { name: true } },
@@ -159,7 +162,10 @@ export function pushMessage(kind: PushKind, to: AnyRecipient, c: PushRow): Consu
                 if (paise === 0) {
                     return {
                         title: 'Your doctor could not join',
-                        body: c.followUpOfId ? `We are sorry. Tap to book your free follow-up with ${dr} again.` : 'We are sorry. Tap to see your booking.',
+                        body: !c.followUpOfId ? 'We are sorry. Tap to see your booking.'
+                            : (c.followUpOf?.followUps.filter(doctorMissed).length ?? 0) >= 2
+                                ? 'We are sorry. Tap to tell us what happened and our team will get back to you.'
+                                : `We are sorry. Tap to book your free follow-up with ${dr} again.`,
                         channelId: 'reminders',
                     };
                 }

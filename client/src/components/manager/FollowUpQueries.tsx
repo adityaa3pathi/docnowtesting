@@ -98,6 +98,9 @@ export function FollowUpQueries() {
             {!list.loading && list.data && list.data.items.length === 0 && (
                 <EmptyState title={tab === 'OPEN' ? 'No open queries' : 'No resolved queries yet'} body="Queries appear when a doctor misses a free follow-up twice." />
             )}
+            {tab === 'OPEN' && list.data && list.data.openCount > list.data.items.length && (
+                <Notice tone="warning" className="mb-4">Showing the oldest {list.data.items.length} of {list.data.openCount} open queries. Resolve these to see the rest.</Notice>
+            )}
             <div className="space-y-4">
                 {list.data?.items.map((q) => <QueryCard key={q.id} q={q} onSaved={list.refetch} />)}
             </div>

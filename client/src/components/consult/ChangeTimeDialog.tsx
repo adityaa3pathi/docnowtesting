@@ -9,6 +9,13 @@ import type { BookingView, SelfReschedule, Slot } from '@/lib/consult/types';
 import { SlotPicker } from './SlotPicker';
 import { LoadingBlock } from './States';
 
+/** Times starting before `until` (an instant), or all of them when there is no limit. */
+export function slotsBefore<S extends Pick<Slot, 'startsAt'>>(slots: S[], until: string | null): S[] {
+    if (!until) return slots;
+    const end = Date.parse(until);
+    return Number.isNaN(end) ? slots : slots.filter((s) => Date.parse(s.startsAt) < end);
+}
+
 interface Props {
     open: boolean;
     booking: BookingView & { selfReschedule: SelfReschedule };
@@ -37,12 +44,13 @@ function ChangeTimeBody({ booking, onClose, onChanged, onStale }: Props) {
     const load = useCallback(async () => {
         try {
             const all = await consult.slots(booking.doctorId);
-            setSlots(movableSlots(all, booking.startsAt, serverNow(), lead));
+            // A free follow-up stays inside its free window (the server refuses later times).
+            setSlots(slotsBefore(movableSlots(all, booking.startsAt, serverNow(), lead), booking.followUpUntil ?? null));
         } catch (e) {
             setError(errorMessage(e));
             setSlots([]);
         }
-    }, [booking.doctorId, booking.startsAt, lead]);
+    }, [booking.doctorId, booking.startsAt, booking.followUpUntil, lead]);
 
     useEffect(() => {
         void load();

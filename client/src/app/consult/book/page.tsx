@@ -154,7 +154,7 @@ function BookPage() {
         const withWallet = !free && shown.walletPaise > 0;
         const withPromo = !free && promo;
         // How it is paid is part of the attempt: a different wallet choice or code is a new booking key.
-        const variant = free ? 'followup' : [withWallet ? 'wallet' : '', promo ? `promo-${promo.code}` : ''].filter(Boolean).join('-');
+        const variant = free ? `followup-${free.followUpOf}` : [withWallet ? 'wallet' : '', promo ? `promo-${promo.code}` : ''].filter(Boolean).join('-');
         try {
             const res = await consult.createBooking({
                 slotId: slot.id, patientId: personId, idempotencyKey: attemptKey(slot.id, personId, variant),
@@ -164,6 +164,8 @@ function BookPage() {
                 shareRecord,
             });
             saveBooking({ id: res.consultationId, slotId: slot.id, patientId: personId });
+            // A free follow-up is final at once: a later free booking (after a cancel) needs a fresh key.
+            if (free) forgetAttemptKey(slot.id, personId, variant);
             // Paid in full from the wallet: already confirmed, nothing to open.
             router.push(res.status === 'CONFIRMED' ? `/consult/booking/${res.consultationId}` : `/consult/booking/${res.consultationId}?pay=1`);
         } catch (e) {
