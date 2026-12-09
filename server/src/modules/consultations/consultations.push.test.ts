@@ -77,6 +77,13 @@ describe('message content', () => {
         expect(pushMessage('PARTNER_WAITING', 'patient', row()).data.url).toBe('docnow://consult/room/c-1');
     });
 
+    it('doctor no-show: the refund when there is one, the free rebook on a free follow-up', () => {
+        expect(pushMessage('DOCTOR_NO_SHOW', 'patient', row({ status: 'NO_SHOW_DOCTOR', refunds: [{ amountPaise: 50000 }] })).body)
+            .toBe('We are sorry. A refund of Rs. 500.00 is on its way.');
+        expect(pushMessage('DOCTOR_NO_SHOW', 'patient', row({ status: 'NO_SHOW_DOCTOR', followUpOfId: 'v-1' })).body)
+            .toBe('We are sorry. Tap to book your free follow-up with Dr. Mehta again.');
+    });
+
     it('sends prescriptions on the clinical channel, linking to the prescription', () => {
         expect(pushMessage('PRESCRIPTION_ISSUED', 'patient', row())).toMatchObject({
             channelId: 'prescriptions-reports',

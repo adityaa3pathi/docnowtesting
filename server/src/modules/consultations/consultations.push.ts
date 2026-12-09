@@ -37,6 +37,7 @@ const select = {
     slot: { select: { endsAt: true } },
     doctor: { select: { displayName: true, userId: true } },
     refunds: { where: { reason: 'DOCTOR_NO_SHOW' }, select: { amountPaise: true } },
+    followUpOfId: true,
     prescriptions: { where: { voidedAt: null }, select: { id: true, recommendedTests: true, version: true }, take: 1 },
     patient: { select: { name: true, relation: true, phone: true, linkedUserId: true, linkDeclinedAt: true } },
     user: { select: { name: true } },
@@ -153,8 +154,16 @@ export function pushMessage(kind: PushKind, to: AnyRecipient, c: PushRow): Consu
                     ? { title: 'Your patient is waiting', body: `Your ${at} patient has joined the room.`, channelId: 'teleconsult-call' }
                     : { title: `${dr} is waiting`, body: 'Your doctor is in the room. Tap to join now.', channelId: 'teleconsult-call' };
             case 'DOCTOR_NO_SHOW': {
-                const rupees = (c.refunds.reduce((s, r) => s + r.amountPaise, 0) / 100).toFixed(2);
-                return { title: 'Your doctor could not join', body: `We are sorry. A refund of Rs. ${rupees} is on its way.`, channelId: 'reminders' };
+                const paise = c.refunds.reduce((s, r) => s + r.amountPaise, 0);
+                // A free follow-up has nothing to refund: the booking page offers the free rebook.
+                if (paise === 0) {
+                    return {
+                        title: 'Your doctor could not join',
+                        body: c.followUpOfId ? `We are sorry. Tap to book your free follow-up with ${dr} again.` : 'We are sorry. Tap to see your booking.',
+                        channelId: 'reminders',
+                    };
+                }
+                return { title: 'Your doctor could not join', body: `We are sorry. A refund of Rs. ${(paise / 100).toFixed(2)} is on its way.`, channelId: 'reminders' };
             }
             case 'REVIEW_REQUEST':
                 return { title: 'How was your consultation?', body: `Rate ${dr} in one tap.`, channelId: 'reminders' };
