@@ -10,7 +10,7 @@ import { Prisma, PrismaClient, Role } from '@prisma/client';
 import { prisma } from '../db';
 import { logger } from '../utils/logger';
 
-export const FEATURE_KEYS = ['consult', 'push_campaigns'] as const;
+export const FEATURE_KEYS = ['consult', 'push_campaigns', 'medicines'] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 export const isFeatureKey = (k: string): k is FeatureKey => (FEATURE_KEYS as readonly string[]).includes(k);
 

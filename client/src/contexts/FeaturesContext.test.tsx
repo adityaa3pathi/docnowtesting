@@ -17,12 +17,12 @@ const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0))
 const shown = () => document.querySelector('[data-testid="consult"]')?.textContent;
 
 let root: ReturnType<typeof createRoot>;
-async function render(initial?: { consult: boolean; push_campaigns: boolean }) {
+async function render(initial?: { consult: boolean; push_campaigns: boolean; medicines?: boolean }) {
     const host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
     const tree = () => (
-        <FeaturesProvider initial={initial}>
+        <FeaturesProvider initial={initial && { medicines: false, ...initial }}>
             <Probe />
             <FeatureGate feature="consult" fallback={<i>lab only</i>}><b>consult section</b></FeatureGate>
         </FeaturesProvider>
