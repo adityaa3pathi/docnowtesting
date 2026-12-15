@@ -16,6 +16,7 @@ import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../db';
 import { s3AttachmentStorage, type AttachmentStorage } from '../modules/consultations/consultations.attachments';
 import { writeRecordSharing } from '../modules/consultations/consultations.records';
+import { medicineFilesOf } from '../modules/medicines/medicines.service';
 
 export const ACTIVE_CONSULTATION_MESSAGE = 'Please complete or cancel your upcoming consultation before deleting your account';
 export const STAFF_ACCOUNT_MESSAGE = 'Doctor and staff accounts are closed by DocNow support. Please contact support to close this account.';
@@ -60,6 +61,7 @@ export async function deleteAccount(userId: string, deps: Deps = {}) {
         const files = [
             ...(await tx.consultationAttachment.findMany({ where: { userId, consultationId: null }, select: { storageKey: true } })),
             ...(await tx.patientDocument.findMany({ where: { userId }, select: { storageKey: true } })),
+            ...(await medicineFilesOf(tx, userId)),
         ];
 
         await tx.pushToken.deleteMany({ where: { userId } });
@@ -69,6 +71,8 @@ export async function deleteAccount(userId: string, deps: Deps = {}) {
         await tx.cart.deleteMany({ where: { userId } });
         await tx.consultationAttachment.deleteMany({ where: { userId, consultationId: null } });
         await tx.patientDocument.deleteMany({ where: { userId } });
+        // Prescriptions sent for medicines, and call-back requests (their files are removed below).
+        await tx.medicineRequest.deleteMany({ where: { userId } });
         await tx.vitalReading.deleteMany({ where: { userId } });
         await tx.periodLog.deleteMany({ where: { userId } });
         // Instant requests that never became a consultation hold only the reason typed for the doctor.

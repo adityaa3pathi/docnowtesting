@@ -24,7 +24,7 @@ describe('server-side feature checks', () => {
         m.cookies.set('docnow_access', 'tok');
         m.cookies.set('docnow_refresh', 'secret');
         fetchMock.mockResolvedValue(answer({ consult: true, push_campaigns: false }));
-        expect(await server.requestFeatures()).toEqual({ consult: true, push_campaigns: false });
+        expect(await server.requestFeatures()).toEqual({ consult: true, push_campaigns: false, medicines: false });
         const [url, init] = fetchMock.mock.calls[0];
         expect(url).toBe('http://api.internal:5000/api/features');
         expect(init).toMatchObject({ cache: 'no-store', headers: { cookie: 'docnow_access=tok' } });
@@ -40,9 +40,9 @@ describe('server-side feature checks', () => {
 
     it('anything but a good answer is all off (API down, an older API without /features)', async () => {
         fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
-        expect(await server.publicFeatures()).toEqual({ consult: false, push_campaigns: false });
+        expect(await server.publicFeatures()).toEqual({ consult: false, push_campaigns: false, medicines: false });
         fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({}) });
-        expect(await server.requestFeatures()).toEqual({ consult: false, push_campaigns: false });
+        expect(await server.requestFeatures()).toEqual({ consult: false, push_campaigns: false, medicines: false });
     });
 
     it('uses an absolute API address only (a relative /api cannot be fetched from the server)', () => {

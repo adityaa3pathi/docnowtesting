@@ -42,6 +42,10 @@ describeDb('DELETE /api/profile', () => {
         await testDb.session.create({ data: { userId: user.id, refreshTokenHash: `hash-${user.id}`, familyId: user.id, expiresAt: new Date(Date.now() + 86_400_000), clientType: 'mobile' } });
         await testDb.address.create({ data: { userId: user.id, line1: '12 MG Road', city: 'Bengaluru', pincode: '560001', lat: '12.9', long: '77.6', label: 'Home', house: '12', street: 'MG Road', landmark: 'Near Metro', formattedAddress: 'MG Road, Bengaluru, Karnataka 560001, India' } });
         const unused = await makePatient(user.id);
+        await testDb.medicineRequest.create({
+            data: { userId: user.id, patientId: unused.id, kind: 'PRESCRIPTION', mobile, files: { create: [{ storageKey: `medicines/${user.id}/rx/p1.jpg`, name: 'p1.jpg', mimeType: 'image/jpeg', sizeBytes: 10 }] } },
+        });
+        await testDb.medicineRequest.create({ data: { userId: user.id, kind: 'CALLBACK', mobile } });
         await expect(me(user)).resolves.toMatchObject({ status: 200 });
 
         const res = await del(user);
@@ -56,6 +60,9 @@ describeDb('DELETE /api/profile', () => {
         expect(await testDb.user.findUnique({ where: { mobile } })).toBeNull();
         expect(await testDb.address.findFirstOrThrow({ where: { userId: user.id } })).toMatchObject({ isDeleted: true, lat: null, long: null, label: null, house: null, street: null, landmark: null, formattedAddress: null });
         expect(await testDb.patient.findUnique({ where: { id: unused.id } })).toBeNull();
+        // Prescriptions sent for medicines and call backs go with the account.
+        expect(await testDb.medicineRequest.count({ where: { userId: user.id } })).toBe(0);
+        expect(await testDb.medicineRequestFile.count({ where: { storageKey: { startsWith: `medicines/${user.id}/` } } })).toBe(0);
 
         // The old access token no longer works, and a second delete finds nothing.
         expect((await me(user)).status).toBe(401);

@@ -115,7 +115,7 @@ describeDb('feature flags (real Postgres)', () => {
         it('logged out: all off while off; never cached by a shared cache', async () => {
             const res = await call('GET', '/api/features');
             expect(res.status).toBe(200);
-            expect(res.body).toEqual({ features: { consult: false, push_campaigns: false } });
+            expect(res.body).toEqual({ features: { consult: false, push_campaigns: false, medicines: false } });
             expect(res.headers.get('cache-control')).toBe('private, no-store');
         });
 
@@ -124,12 +124,12 @@ describeDb('feature flags (real Postgres)', () => {
             const admin = await makeUser({ role: 'SUPER_ADMIN' });
             await testDb.featureFlagTester.create({ data: { flagKey: 'consult', userId: tester.id } });
             ff.invalidateFeatureCache();
-            expect((await call('GET', '/api/features', tester)).body.features).toEqual({ consult: true, push_campaigns: false });
-            expect((await call('GET', '/api/features', admin)).body.features).toEqual({ consult: true, push_campaigns: true });
-            expect((await call('GET', '/api/features', await makeUser())).body.features).toEqual({ consult: false, push_campaigns: false });
+            expect((await call('GET', '/api/features', tester)).body.features).toEqual({ consult: true, push_campaigns: false, medicines: false });
+            expect((await call('GET', '/api/features', admin)).body.features).toEqual({ consult: true, push_campaigns: true, medicines: true });
+            expect((await call('GET', '/api/features', await makeUser())).body.features).toEqual({ consult: false, push_campaigns: false, medicines: false });
             const bad = await fetch(`${base}/api/features`, { headers: { authorization: 'Bearer junk' } });
             expect(bad.status).toBe(200);
-            expect(await bad.json()).toEqual({ features: { consult: false, push_campaigns: false }, sessionRejected: true });
+            expect(await bad.json()).toEqual({ features: { consult: false, push_campaigns: false, medicines: false }, sessionRejected: true });
             expect((await call('GET', '/api/features')).body.sessionRejected).toBeUndefined();
         });
 
@@ -188,7 +188,7 @@ describeDb('feature flags (real Postgres)', () => {
             const admin = await makeUser({ role: 'SUPER_ADMIN' });
             const t = await makeUser();
             await call('POST', '/api/admin/features/push_campaigns/testers', admin, { mobile: t.mobile });
-            expect((await call('GET', '/api/features', t)).body.features).toEqual({ consult: false, push_campaigns: true });
+            expect((await call('GET', '/api/features', t)).body.features).toEqual({ consult: false, push_campaigns: true, medicines: false });
         });
 
         it('404 for an unknown flag', async () => {

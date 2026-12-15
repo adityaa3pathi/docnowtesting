@@ -39,11 +39,13 @@ import {
     CalendarClock,
     Radio,
     Megaphone,
+    Pill,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { DocnowLogo } from '@/components/DocnowLogo';
 import api from '@/lib/api';
+import { useMedicineSummary } from '@/hooks/useMedicineSummary';
 
 // Navigation items matching the design
 const navItems = [
@@ -58,6 +60,7 @@ const navItems = [
     { id: 'featured-packages', label: 'Featured Packages', icon: Star, href: '/super-admin/featured-packages' },
     { id: 'featured-tests', label: 'Featured Tests', icon: TestTube, href: '/super-admin/featured-tests' },
     { id: 'catalog', label: 'Catalog', icon: Package, href: '/super-admin/catalog' },
+    { id: 'medicines', label: 'Medicines', icon: Pill, href: '/super-admin/medicines' },
     { id: 'callbacks', label: 'Callbacks', icon: PhoneCall, href: '/super-admin/callbacks' },
     { id: 'corporate-inquiries', label: 'Corporate Inquiries', icon: Building2, href: '/super-admin/corporate-inquiries' },
     { id: 'referrals', label: 'Referrals', icon: Gift, href: '/super-admin/referrals' },
@@ -91,6 +94,9 @@ export default function SuperAdminLayout({
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [adminName, setAdminName] = useState<string>('Admin');
+    // New prescriptions and call backs waiting on the Medicines page.
+    const medicineSummary = useMedicineSummary(!isLoading);
+    const badgeFor = (id: string) => (id === 'medicines' && medicineSummary?.new ? medicineSummary.new : 0);
 
     // Auth guard - check if user is SUPER_ADMIN
     useEffect(() => {
@@ -241,6 +247,11 @@ export default function SuperAdminLayout({
                                 <Icon size={20} />
                             </span>
                             <span className="text-sm">{item.label}</span>
+                            {badgeFor(item.id) ? (
+                                <span className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-bold text-gray-900" aria-label={`${badgeFor(item.id)} new`}>
+                                    {badgeFor(item.id) > 99 ? '99+' : badgeFor(item.id)}
+                                </span>
+                            ) : null}
                         </Link>
                     );
                 })}
@@ -318,9 +329,12 @@ export default function SuperAdminLayout({
                                             ? 'bg-white/20 text-white'
                                             : 'text-white/70 hover:bg-white/10 hover:text-white'
                                             }`}
-                                        title={item.label}
+                                        title={badgeFor(item.id) ? `${item.label} (${badgeFor(item.id)} new)` : item.label}
                                     >
-                                        <Icon size={20} />
+                                        <span className="relative">
+                                            <Icon size={20} />
+                                            {badgeFor(item.id) ? <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 rounded-full bg-amber-400" aria-hidden /> : null}
+                                        </span>
                                     </Link>
                                 );
                             })}
