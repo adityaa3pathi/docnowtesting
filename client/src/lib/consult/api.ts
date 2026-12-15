@@ -18,7 +18,7 @@ import type {
     DoctorInstantState, InstantAvailability, InstantView,
     AdminInstantLive, AdminInstantOutcomes, AdminInstantRequestDetail, AdminPresenceHours, InstantOutcomeWindow,
     AdminReview, DoctorReviewPage, OwnReview, ReviewKind, ReviewModeration, ReviewPage, ReviewStatus,
-    FreeFollowUp, StaffFollowUpQuery,
+    FreeFollowUp, StaffFollowUpQuery, Medicine, MedicineSet,
 } from './types';
 
 /** Reads the server's clock from every response, so hold countdowns do not depend on the device clock. */
@@ -151,6 +151,11 @@ export const instant = {
 
 export const doctor = {
     me: () => api.get<DoctorMe>('/doctor/me').then(data),
+    /** Saved medicine sets ("BP" = three medicines) for the prescription pad. */
+    medicineSets: () => api.get<{ sets: MedicineSet[]; max: number }>('/doctor/me/medicine-sets').then(data),
+    saveMedicineSet: (body: { name: string; medicines: Medicine[] }) => api.post<MedicineSet>('/doctor/me/medicine-sets', body).then(data),
+    updateMedicineSet: (id: string, body: { name: string; medicines: Medicine[] }) => api.put<MedicineSet>(`/doctor/me/medicine-sets/${id}`, body).then(data),
+    deleteMedicineSet: (id: string) => api.delete(`/doctor/me/medicine-sets/${id}`).then(data),
     /** Their own month (P13): rows, totals, paid or not. No DocNow margin. */
     earnings: (month: string) => api.get<DoctorMonth>('/doctor/me/earnings', { params: { month } }).then(data),
     /** Their own visible reviews, read-only. */

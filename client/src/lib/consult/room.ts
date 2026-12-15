@@ -66,6 +66,38 @@ export function buildPrescription(rows: Medicine[], codesText: string, advice: s
     return { ok: true, body: { medicines, testCodes, ...(cleanAdvice ? { advice: cleanAdvice } : {}) } };
 }
 
+// ── Saved medicine sets ("BP" = three medicines), client 2026-12-15 ──
+
+export const MAX_MEDICINES = 20;
+const isBlank = (m: Medicine) => !(m.name.trim() || (m.strength ?? '').trim() || m.dose.trim() || m.frequency.trim() || m.doseTimes?.length || m.foodTiming || m.durationDays || m.duration.trim() || m.instructions.trim());
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Adds a saved set to the pad: empty rows make way for it, a medicine already on the list by name is
+ * left as the doctor wrote it, and the list stops at 20. Each added medicine is a copy, so editing it
+ * here never changes the saved set.
+ */
+export function addSetToRows(rows: Medicine[], set: { medicines: Medicine[] }) {
+    const kept = rows.filter((r) => !isBlank(r));
+    const skipped: string[] = [];
+    let overLimit = 0;
+    const out = [...kept];
+    for (const m of set.medicines) {
+        if (out.some((r) => sameName(r.name, m.name))) skipped.push(m.name);
+        else if (out.length >= MAX_MEDICINES) overLimit++;
+        else out.push({ ...emptyMedicine(), ...m, doseTimes: [...(m.doseTimes ?? [])] });
+    }
+    return { rows: out.length ? out : [emptyMedicine()], added: out.length - kept.length, skipped, overLimit };
+}
+
+/** The pad's filled medicines, as a set would keep them; an error when one has no name. */
+export function setFromRows(rows: Medicine[]): { ok: true; medicines: Medicine[] } | { ok: false; error: string } {
+    const medicines = rows.filter((r) => !isBlank(r)).map((r) => ({ ...r, name: r.name.trim() }));
+    if (!medicines.length) return { ok: false, error: 'Add the medicines first, then save them as a set.' };
+    if (medicines.some((m) => !m.name)) return { ok: false, error: 'Each medicine needs a name.' };
+    return { ok: true, medicines };
+}
+
 export interface BuilderState {
     rows: Medicine[];
     codes: string;
