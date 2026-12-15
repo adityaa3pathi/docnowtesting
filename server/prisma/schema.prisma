@@ -931,6 +931,7 @@ model DoctorProfile {
   movesTo         ConsultationMove[]    @relation("ConsultationMoveTo")
   promoScopes     PromoCodeScope[]
   presences       DoctorPresence[]
+  medicineSets    DoctorMedicineSet[]
   instantRequests InstantRequest[]
   reviews         DoctorReview[]
   contracts       DoctorContract[]
@@ -2014,4 +2015,20 @@ model FeatureFlagAudit {
   createdAt    DateTime @default(now())
 
   @@index([flagKey, createdAt])
+}
+
+// A doctor's saved group of medicines (e.g. "BP": Telmisartan + Amlodipine + Ecosprin), added to a
+// prescription in one tap and still editable there. Private to the doctor.
+model DoctorMedicineSet {
+  id        String        @id @default(uuid())
+  doctorId  String
+  name      String
+  // The medicines as the prescription pad sends them (medicineSchema in consultations.medicine.ts).
+  medicines Json
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  doctor    DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorId, name])
+  @@index([doctorId])
 }

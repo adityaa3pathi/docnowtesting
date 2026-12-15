@@ -45,6 +45,7 @@ import {
 } from './doctors.service';
 import { listChanges, myChanges, reviewChange, submitAvailabilityChange, submitProfileChange, withdrawChange } from './doctors.changes';
 import { adminListQuery, adminListReviews, doctorOwnReviews, doctorRatings, publicRating, moderateReview, MODERATIONS, publicAppReviews, publicDoctorReviews, REVIEW_KINDS } from './consultations.reviews';
+import { createMedicineSet, deleteMedicineSet, listMedicineSets, medicineSetSchema, updateMedicineSet } from './doctors.medicineSets';
 import { acceptInstant, declineInstant, doctorCheckIn, doctorInstantState, goOffline, goOnline, instantAvailability } from './consultations.instant';
 
 function fail(res: Response, e: unknown, label: string) {
@@ -291,6 +292,37 @@ doctorRoutes.get('/me/earnings', ...mine, async (req: AuthRequest, res: Response
     try {
         res.json(await myMonth(await myDoctorId(req), m.data ?? monthKey(new Date())));
     } catch (e) { fail(res, e, 'earnings'); }
+});
+
+// Saved medicine sets ("BP" = three medicines), added to a prescription in one tap.
+const setId = (req: AuthRequest) => {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) throw new DoctorError(404, 'Not found');
+    return id.data;
+};
+doctorRoutes.get('/me/medicine-sets', ...mine, async (req: AuthRequest, res: Response) => {
+    try {
+        res.json(await listMedicineSets(await myDoctorId(req)));
+    } catch (e) { fail(res, e, 'list medicine sets'); }
+});
+doctorRoutes.post('/me/medicine-sets', ...mine, consultCsrfGuard, rateLimiter(60, 3600, 'doctor_medicine_sets'), async (req: AuthRequest, res: Response) => {
+    try {
+        const parse = medicineSetSchema.safeParse(req.body);
+        if (!parse.success) return bad(res, parse);
+        res.status(201).json(await createMedicineSet(await myDoctorId(req), parse.data));
+    } catch (e) { fail(res, e, 'save medicine set'); }
+});
+doctorRoutes.put('/me/medicine-sets/:id', ...mine, consultCsrfGuard, rateLimiter(60, 3600, 'doctor_medicine_sets'), async (req: AuthRequest, res: Response) => {
+    try {
+        const parse = medicineSetSchema.safeParse(req.body);
+        if (!parse.success) return bad(res, parse);
+        res.json(await updateMedicineSet(await myDoctorId(req), setId(req), parse.data));
+    } catch (e) { fail(res, e, 'update medicine set'); }
+});
+doctorRoutes.delete('/me/medicine-sets/:id', ...mine, consultCsrfGuard, async (req: AuthRequest, res: Response) => {
+    try {
+        res.json(await deleteMedicineSet(await myDoctorId(req), setId(req)));
+    } catch (e) { fail(res, e, 'delete medicine set'); }
 });
 
 // "Patients": people this doctor has seen or is booked to see, and their own visits with each.

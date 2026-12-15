@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPrescription, builderFromPrescription, emptyMedicine, joinWindow, parseTestCodes, shouldWatchForPatient } from './room';
+import { addSetToRows, buildPrescription, builderFromPrescription, emptyMedicine, setFromRows, joinWindow, parseTestCodes, shouldWatchForPatient } from './room';
 import type { Prescription } from './types';
 
 const START = Date.parse('2026-10-13T05:00:00Z');
@@ -102,3 +102,36 @@ describe('buildPrescription with structured fields', () => {
     });
 });
 
+
+describe('saved medicine sets on the pad', () => {
+    const med = (name: string, more: Partial<ReturnType<typeof emptyMedicine>> = {}) => ({ ...emptyMedicine(), name, ...more });
+    const BP = { name: 'BP', medicines: [med('Telmisartan', { strength: '40 mg', doseTimes: ['MORNING' as const] }), med('Amlodipine', { strength: '5 mg' })] };
+
+    it('fills the empty starting row instead of leaving it, and copies each medicine', () => {
+        const res = addSetToRows([emptyMedicine()], BP);
+        expect(res.rows.map((r) => r.name)).toEqual(['Telmisartan', 'Amlodipine']);
+        expect(res.added).toBe(2);
+        res.rows[0].doseTimes!.push('NIGHT');
+        expect(BP.medicines[0].doseTimes).toEqual(['MORNING']);
+    });
+
+    it('adds after what the doctor wrote, and leaves a medicine already on the list as written', () => {
+        const res = addSetToRows([med('Paracetamol'), med('amlodipine', { strength: '10 mg' })], BP);
+        expect(res.rows.map((r) => [r.name, r.strength])).toEqual([['Paracetamol', ''], ['amlodipine', '10 mg'], ['Telmisartan', '40 mg']]);
+        expect(res.skipped).toEqual(['Amlodipine']);
+    });
+
+    it('stops at 20 medicines and says how many did not fit', () => {
+        const nineteen = Array.from({ length: 19 }, (_, i) => med(`Drug ${i}`));
+        const res = addSetToRows(nineteen, BP);
+        expect(res.rows).toHaveLength(20);
+        expect(res.overLimit).toBe(1);
+    });
+
+    it('saves only the filled rows, and needs a name on each', () => {
+        expect(setFromRows([emptyMedicine()])).toEqual({ ok: false, error: 'Add the medicines first, then save them as a set.' });
+        expect(setFromRows([med('', { strength: '5 mg' })])).toEqual({ ok: false, error: 'Each medicine needs a name.' });
+        const ok = setFromRows([med(' Telmisartan '), emptyMedicine()]);
+        expect(ok.ok && ok.medicines.map((m) => m.name)).toEqual(['Telmisartan']);
+    });
+});

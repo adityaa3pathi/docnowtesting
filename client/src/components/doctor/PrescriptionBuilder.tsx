@@ -5,11 +5,12 @@ import { Button } from '@/components/ui';
 import { ConfirmDialog } from '@/components/consult/ConfirmDialog';
 import { TestSelector } from './TestSelector';
 import { doctor as doctorApi } from '@/lib/consult/api';
-import { DURATION_DAYS_MAX, REISSUE_REASON_MAX, REISSUE_REASON_MIN, buildPrescription, builderFromPrescription, emptyBuilder, emptyMedicine, parseTestCodes } from '@/lib/consult/room';
+import { DURATION_DAYS_MAX, MAX_MEDICINES, addSetToRows, REISSUE_REASON_MAX, REISSUE_REASON_MIN, buildPrescription, builderFromPrescription, emptyBuilder, emptyMedicine, parseTestCodes } from '@/lib/consult/room';
 import { DOSE_TIMES, FOOD_TIMINGS } from '@/lib/consult/medicine';
 import type { DoseTime, FoodTiming, Medicine, Prescription, PrescriptionInput } from '@/lib/consult/types';
 import { cn } from '@/lib/utils';
 import { AllergyAlert } from './AllergyAlert';
+import { MedicineSets } from './MedicineSets';
 
 // Common drug name suggestions for autocomplete
 const DRUG_SUGGESTIONS = [
@@ -45,6 +46,16 @@ export function PrescriptionBuilder({ consultationId, correcting, onIssued, onCa
     const [reason, setReason] = useState('');
     const [error, setError] = useState<string | null>(null);
     const [pending, setPending] = useState<PrescriptionInput | null>(null);
+    const [setNotice, setSetNotice] = useState<string | null>(null);
+
+    function addSet(set: { name: string; medicines: Medicine[] }) {
+        const res = addSetToRows(rows, set);
+        setRows(res.rows);
+        const notes = [`Added ${res.added} from "${set.name}". Change any of them for this patient below.`];
+        if (res.skipped.length) notes.push(`Already on the list: ${res.skipped.join(', ')}.`);
+        if (res.overLimit) notes.push(`${res.overLimit} not added: a prescription holds up to ${MAX_MEDICINES} medicines.`);
+        setSetNotice(notes.join(' '));
+    }
 
     const setRow = (i: number, patch: Partial<Medicine>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
     const toggleTime = (i: number, t: DoseTime) => {
@@ -70,6 +81,8 @@ export function PrescriptionBuilder({ consultationId, correcting, onIssued, onCa
         <section aria-label="Prescription" className="space-y-3 rounded-2xl border border-border bg-white p-4">
             <h2 className="font-bold text-foreground">{correcting ? `Correct prescription (version ${correcting.version})` : 'Prescription'}</h2>
             {patient && <AllergyAlert allergies={patient.allergies} allergiesConfirmedAt={patient.allergiesConfirmedAt} />}
+            <MedicineSets rows={rows} onAdd={addSet} />
+            {setNotice && <p role="status" className="text-sm text-muted-foreground">{setNotice}</p>}
             <ol className="space-y-3">
                 {rows.map((row, i) => (
                     <li key={i} className="space-y-2 rounded-xl bg-primary/5 p-3">
@@ -151,7 +164,7 @@ export function PrescriptionBuilder({ consultationId, correcting, onIssued, onCa
                     </li>
                 ))}
             </ol>
-            <Button variant="outline" size="sm" disabled={rows.length >= 20} onClick={() => setRows((rs) => [...rs, emptyMedicine()])}>
+            <Button variant="outline" size="sm" disabled={rows.length >= MAX_MEDICINES} onClick={() => setRows((rs) => [...rs, emptyMedicine()])}>
                 <Plus className="mr-1.5 h-4 w-4" aria-hidden /> Add medicine
             </Button>
             <div>
