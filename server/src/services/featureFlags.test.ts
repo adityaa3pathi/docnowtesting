@@ -40,14 +40,14 @@ describe('the rule: enabled, or super admin, or tester', () => {
     it('a flag with no row is off', async () => {
         const db = fakeDb([]);
         expect(await ff.isFeatureOn('push_campaigns', user('someone'), db)).toBe(false);
-        expect(await ff.resolveFeatures(null, db)).toEqual({ consult: false, push_campaigns: false });
+        expect(await ff.resolveFeatures(null, db)).toEqual({ consult: false, push_campaigns: false, medicines: false });
     });
 
     it('resolves every flag for one viewer', async () => {
         const db = fakeDb([off(['t']), { key: 'push_campaigns', enabled: true, testers: [] }]);
-        expect(await ff.resolveFeatures(user('t'), db)).toEqual({ consult: true, push_campaigns: true });
-        expect(await ff.resolveFeatures(user('x'), db)).toEqual({ consult: false, push_campaigns: true });
-        expect(await ff.resolveFeatures(user('x', 'SUPER_ADMIN'), db)).toEqual({ consult: true, push_campaigns: true });
+        expect(await ff.resolveFeatures(user('t'), db)).toEqual({ consult: true, push_campaigns: true, medicines: false });
+        expect(await ff.resolveFeatures(user('x'), db)).toEqual({ consult: false, push_campaigns: true, medicines: false });
+        expect(await ff.resolveFeatures(user('x', 'SUPER_ADMIN'), db)).toEqual({ consult: true, push_campaigns: true, medicines: true });
     });
 });
 

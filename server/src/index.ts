@@ -15,6 +15,7 @@ import { PrismaClient } from '@prisma/client';
 import locationRoutes from './routes/location';
 import catalogRoutes from './routes/catalog';
 import callbackRoutes from './routes/callback';
+import { medicineAdminRoutes, medicineRoutes } from './modules/medicines/medicines.routes';
 import corporateInquiryRoutes from './routes/corporateInquiries';
 import authRoutes from './routes/auth';
 import profileRoutes from './routes/profile';
@@ -174,6 +175,9 @@ app.use('/api/doctor', requireFeature('consult'), doctorRoutes);
 app.use('/api/admin/consult', requireFeature('consult'), consultAdminRoutes);
 app.use('/api/manager/consult', requireFeature('consult'), consultManagerRoutes);
 app.use('/api/admin/push-campaigns', requireFeature('push_campaigns'), pushCampaignAdminRoutes);
+// Medicines, first step: prescriptions and call backs. Patients only with the flag; the admin queue always.
+app.use('/api/medicines', requireFeature('medicines'), medicineRoutes);
+app.use('/api/admin/medicines', medicineAdminRoutes);
 // Offer switches (push_campaigns) and reminder settings (consult) share this router.
 app.use('/api/notifications', requireFeature('consult', 'push_campaigns'), notificationRoutes);
 app.use('/api/hero-slides', heroSlidesRoutes);

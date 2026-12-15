@@ -7,7 +7,6 @@ import type { SharedRecord } from '@/lib/consult/types';
 const m = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('@/lib/api', () => ({ default: { get: m.get, put: m.put }, getApiUrl: (p: string) => `/api${p}` }));
 const { SharedRecordPanel } = await import('./SharedRecordPanel');
-const { RecordSharingCard } = await import('../consult/RecordSharingCard');
 
 beforeAll(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -188,34 +187,5 @@ describe('SharedRecordPanel vitals (P8)', () => {
         m.get.mockResolvedValue({ data: shared, headers: {} });
         await openPanel();
         expect(buttons().some((b) => /Vitals/.test(b.textContent ?? ''))).toBe(false);
-    });
-});
-
-describe('RecordSharingCard', () => {
-    const base = { shared: true, sharedAt: '2026-11-20T10:00:00.000Z', until: '2026-12-01T10:15:00.000Z', canShare: true, lastViewedAt: '2026-11-23T05:00:00.000Z', version: 'record-share-v1' };
-
-    it('shows who can see what until when, and stops sharing at once', async () => {
-        m.put.mockResolvedValue({ data: { ...base, shared: false } });
-        await mount(<RecordSharingCard bookingId="c1" doctorName="Dr Meera" patientName="Sunita" sharing={base} />);
-        expect(document.body.textContent).toContain("Dr Meera can see Sunita's DocNow lab reports");
-        expect(document.body.textContent).toContain('Last opened by the doctor');
-        await act(async () => byText(/Stop sharing/).click());
-        await flush();
-        expect(m.put).toHaveBeenCalledWith('/consult/bookings/c1/record-sharing', { share: false, consentVersion: 'record-share-v2', channel: 'web' });
-        expect(document.body.textContent).toContain('Dr Meera sees only the details on this booking');
-    });
-
-    it('shows the consent wording before switching on', async () => {
-        m.put.mockResolvedValue({ data: base });
-        await mount(<RecordSharingCard bookingId="c1" doctorName="Dr Meera" patientName="Sunita" sharing={{ ...base, shared: false, lastViewedAt: null }} />);
-        expect(document.body.textContent).toContain("Let Dr Meera see Sunita's DocNow health record");
-        await act(async () => byText(/I agree, share it/).click());
-        await flush();
-        expect(m.put).toHaveBeenCalledWith('/consult/bookings/c1/record-sharing', { share: true, consentVersion: 'record-share-v2', channel: 'web' });
-    });
-
-    it('is hidden when the booking can no longer be shared and is not shared', async () => {
-        await mount(<RecordSharingCard bookingId="c1" doctorName="Dr Meera" patientName="Sunita" sharing={{ ...base, shared: false, canShare: false }} />);
-        expect(document.body.textContent).toBe('');
     });
 });

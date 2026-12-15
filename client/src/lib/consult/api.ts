@@ -89,7 +89,8 @@ export const consult = {
     createBooking: (body: { slotId: string; patientId: string; idempotencyKey: string; useWallet?: boolean; expectedWalletPaise?: number; promoCode?: string; expectedDiscountPaise?: number; shareRecord?: boolean; instantRequestId?: string; followUpOf?: string }) =>
         api.post<CreateBookingResponse>('/consult/bookings', {
             ...body,
-            ...(body.shareRecord !== undefined ? { shareConsentVersion: RECORD_SHARE_VERSION, channel: 'web' } : {}),
+            channel: 'web',
+            ...(body.shareRecord !== undefined ? { shareConsentVersion: RECORD_SHARE_VERSION } : {}),
         }).then(data),
     /** "Let the doctor see my health record" on this booking, on or off. */
     setRecordSharing: (id: string, share: boolean) =>

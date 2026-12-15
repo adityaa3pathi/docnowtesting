@@ -136,6 +136,8 @@ model User {
   familyLinkedPatients    Patient[]                @relation("FamilyLinkedPatients")
   consultationAttachments ConsultationAttachment[]
   patientDocuments        PatientDocument[]
+  medicineRequests        MedicineRequest[]
+  medicineRequestsHandled MedicineRequest[]        @relation("MedicineRequestHandler")
   vitalReadings           VitalReading[]
   doctorReviews           DoctorReview[]
   appReview               AppReview?
@@ -210,15 +212,16 @@ model Patient {
   linkedAt             DateTime?
   linkDeclinedAt       DateTime?
 
-  bookingItems    BookingItem[]
-  cartItems       CartItem[]
-  consultations   Consultation[]
-  documents       PatientDocument[]
-  vitalReadings   VitalReading[]
-  periodLogs      PeriodLog[]
-  instantRequests InstantRequest[]
-  user            User              @relation(fields: [userId], references: [id])
-  linkedUser      User?             @relation("FamilyLinkedPatients", fields: [linkedUserId], references: [id])
+  bookingItems     BookingItem[]
+  cartItems        CartItem[]
+  consultations    Consultation[]
+  documents        PatientDocument[]
+  medicineRequests MedicineRequest[]
+  vitalReadings    VitalReading[]
+  periodLogs       PeriodLog[]
+  instantRequests  InstantRequest[]
+  user             User              @relation(fields: [userId], references: [id])
+  linkedUser       User?             @relation("FamilyLinkedPatients", fields: [linkedUserId], references: [id])
 
   @@index([phone])
   @@index([linkedUserId])
@@ -2031,4 +2034,58 @@ model DoctorMedicineSet {
 
   @@unique([doctorId, name])
   @@index([doctorId])
+}
+
+// ── Medicines (first step): a patient sends a prescription to order from, or asks for a call
+// back. The team works them from the admin Medicines page; the full medicine shop comes later.
+enum MedicineRequestKind {
+  PRESCRIPTION
+  CALLBACK
+}
+
+enum MedicineRequestStatus {
+  NEW // not looked at yet: counted on the admin sidebar
+  CONTACTED // the team called the patient
+  ORDERED // medicines ordered for the patient
+  CLOSED // nothing more to do (not needed, unreachable, cancelled by the patient)
+}
+
+model MedicineRequest {
+  id          String                @id @default(uuid())
+  userId      String
+  // Who the medicines are for (self or family); null on a call back.
+  patientId   String?
+  kind        MedicineRequestKind
+  status      MedicineRequestStatus @default(NEW)
+  // The patient's note ("need these for 30 days", "call after 6 pm").
+  note        String?
+  // The number to call, kept as it was when asked (the account's mobile).
+  mobile      String
+  // The team's own note, never shown to the patient.
+  adminNote   String?
+  handledById String?
+  handledAt   DateTime?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  user        User                  @relation(fields: [userId], references: [id])
+  patient     Patient?              @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  handledBy   User?                 @relation("MedicineRequestHandler", fields: [handledById], references: [id], onDelete: SetNull)
+  files       MedicineRequestFile[]
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+// The prescription's pages: private S3 objects, handed out only as short signed links.
+model MedicineRequestFile {
+  id         String          @id @default(uuid())
+  requestId  String
+  storageKey String          @unique
+  name       String
+  mimeType   String
+  sizeBytes  Int
+  createdAt  DateTime        @default(now())
+  request    MedicineRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
 }
