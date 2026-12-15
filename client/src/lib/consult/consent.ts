@@ -31,6 +31,13 @@ export const recordShareText = (doctorName: string, forName?: string) => {
     return `Let ${dr} see ${whose} DocNow health record (lab reports, past consultations, prescriptions, uploaded medical files and vitals: blood pressure, blood sugar and periods) from payment until ${RECORD_ACCESS_DAYS} days after this consultation. I can switch this off at any time.`;
 };
 
+/**
+ * Owner, 2026-12-15: sharing is not a choice any more; every booking shares the person's record with
+ * its doctor. This one line on the booking page is how the patient is told.
+ */
+export const autoShareNotice = (forName?: string) =>
+    `The doctor can see ${forName ? `${forName}'s` : 'your'} DocNow health record (lab reports, past consultations, medical files and vitals) for this visit.`;
+
 export const CONSENT_REQUIRED_HINT = 'Please accept teleconsultation consent to join';
 export const GUEST_CONSENT_REQUIRED_HINT = 'कॉल शुरू करने के लिए ऊपर सहमति दें / Please accept teleconsultation consent to join';
 

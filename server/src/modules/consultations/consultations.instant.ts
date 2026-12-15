@@ -552,7 +552,7 @@ export async function startInstant(input: { userId: string; patientId: string; r
     let id: string;
     try {
         id = (await db.instantRequest.create({
-            data: { userId: input.userId, patientId: patient.id, reason, shareRecord: !!input.shareRecord, searchEndsAt: new Date(now.getTime() + INSTANT.searchMs), createdAt: now },
+            data: { userId: input.userId, patientId: patient.id, reason, shareRecord: input.shareRecord !== false, searchEndsAt: new Date(now.getTime() + INSTANT.searchMs), createdAt: now },
         })).id;
     } catch (e) {
         if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e;

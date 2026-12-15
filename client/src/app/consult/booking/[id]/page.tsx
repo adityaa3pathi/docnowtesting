@@ -20,7 +20,6 @@ import { ChangeTimeDialog } from '@/components/consult/ChangeTimeDialog';
 import { ChatPanel } from '@/components/consult/ChatPanel';
 import { JoinPanel } from '@/components/consult/JoinPanel';
 import { PatientPrescription } from '@/components/consult/PatientPrescription';
-import { RecordSharingCard } from '@/components/consult/RecordSharingCard';
 import { RateDoctorCard } from '@/components/consult/RateDoctorCard';
 import { FollowUpCard } from '@/components/consult/FollowUpCard';
 import { FreeFollowUpCard } from '@/components/consult/FreeFollowUpCard';
@@ -235,15 +234,6 @@ function BookingDetail() {
                                         <Button variant="outline" size="sm" onClick={() => setChangeOpen(true)}>Change time</Button>
                                     )}
                                 </Card>
-                            )}
-                            {booking.recordSharing && (
-                                <RecordSharingCard
-                                    key={`${booking.consultationId}-${booking.recordSharing.shared}-${booking.status}`}
-                                    bookingId={booking.consultationId}
-                                    doctorName={booking.doctorName}
-                                    patientName={booking.patientName}
-                                    sharing={booking.recordSharing}
-                                />
                             )}
                             <JoinPanel
                                 status={booking.status}
