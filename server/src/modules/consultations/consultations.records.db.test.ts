@@ -57,13 +57,14 @@ describeDb('shared health record (real Postgres)', () => {
     });
 
     let n = 0;
-    async function book(opts: { shareRecord?: boolean; user?: { id: string }; patient?: { id: string }; doctor?: Awaited<ReturnType<typeof makeDoctor>>; minutesAhead?: number } = {}) {
+    /** `auto`: the current app and site, which send no choice. Otherwise an older app's box (unticked unless set). */
+    async function book(opts: { shareRecord?: boolean; auto?: boolean; user?: { id: string }; patient?: { id: string }; doctor?: Awaited<ReturnType<typeof makeDoctor>>; minutesAhead?: number } = {}) {
         const doctor = opts.doctor ?? (await makeDoctor());
         const user = opts.user ?? (await makeUser());
         const patient = opts.patient ?? (await makePatient(user.id));
         const slot = await makeSlot(doctor.profile.id, opts.minutesAhead ?? 30 * 60);
         const res = await booking.createBooking(
-            { userId: user.id, patientId: patient.id, slotId: slot.id, idempotencyKey: `key-rec-${++n}-12345`, shareRecord: opts.shareRecord, shareMeta: { channel: 'web', ipAddress: '10.0.0.1', userAgent: 'vitest', version: 'record-share-v2' } },
+            { userId: user.id, patientId: patient.id, slotId: slot.id, idempotencyKey: `key-rec-${++n}-12345`, shareRecord: opts.auto ? undefined : (opts.shareRecord ?? false), shareMeta: { channel: 'web', ipAddress: '10.0.0.1', userAgent: 'vitest', version: 'record-share-v2' } },
             { razorpay },
         );
         return { doctor, user, patient, slot, id: res.consultationId, orderId: res.razorpayOrderId!, fee: res.amountPaise };
@@ -108,6 +109,28 @@ describeDb('shared health record (real Postgres)', () => {
     }
     const accessRows = (consultationId: string) => testDb.healthRecordAccess.findMany({ where: { consultationId }, orderBy: { createdAt: 'asc' } });
     const asStaff = (u: { id: string }) => testDb.user.findUniqueOrThrow({ where: { id: u.id } });
+
+    describe('automatic sharing (owner, 2026-12-15)', () => {
+        it('a booking that sends no choice shares the record with its doctor, logged as automatic', async () => {
+            const b = await book({ auto: true });
+            const c = await testDb.consultation.findUniqueOrThrow({ where: { id: b.id }, include: { recordShareConsents: true } });
+            expect(c.recordSharedAt).not.toBeNull();
+            expect(c.recordShareConsents).toEqual([expect.objectContaining({ granted: true, version: records.AUTO_RECORD_SHARE_VERSION, channel: 'web', userId: b.user.id })]);
+            await pay(b);
+            expect(await records.getSharedRecord(b.doctor.profile.id, b.id)).toMatchObject({ shared: true });
+        });
+
+        it('moves to the new doctor when the booking moves to another doctor', async () => {
+            const b = await book({ auto: true, minutesAhead: 60 });
+            await pay(b);
+            const other = await makeDoctor();
+            const soon = await makeSlot(other.profile.id, 70);
+            await reschedule.reassignBooking(b.user.id, b.id, soon.id, { now: () => new Date(b.slot.startsAt.getTime() + 6 * 60_000) });
+            expect(await records.getSharedRecord(other.profile.id, b.id)).toMatchObject({ shared: true });
+            const trail = await testDb.recordShareConsent.findMany({ where: { consultationId: b.id }, orderBy: { createdAt: 'asc' } });
+            expect(trail.map((t) => [t.granted, t.channel])).toEqual([[true, 'web'], [false, 'system'], [true, 'system']]);
+        });
+    });
 
     describe('consent at booking', () => {
         it('the ticked box stores the consent with its wording version; unticked stores nothing', async () => {

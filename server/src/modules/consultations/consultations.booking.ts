@@ -18,7 +18,7 @@ import { DOCTOR_LATE_AFTER_MS, noShowDeadlines } from './consultations.room';
 import { DoctorError } from './doctors.status';
 import { accessFor, familyWhere, isSelf, userMobile } from './consultations.family';
 import { attachmentsFor, claimAttachments, type AttachmentStorage } from './consultations.attachments';
-import { recordSharingView, writeRecordSharing, type ShareMeta } from './consultations.records';
+import { AUTO_RECORD_SHARE_VERSION, recordSharingView, writeRecordSharing, type ShareMeta } from './consultations.records';
 import { overallRefundStatus } from './consultations.refunds';
 import { INSTANT, claimInstantSlot, instantForBooking, instantRules } from './consultations.instant';
 import { bookingReviewState } from './consultations.reviews';
@@ -49,7 +49,8 @@ export type BookingInput = {
     /** The discount the patient was shown for it. A different discount now is refused. */
     expectedDiscountPaise?: number;
     /**
-     * "Let the doctor see my DocNow health record": the unticked box on review-and-pay. Not part of
+     * "Let the doctor see my DocNow health record". Left out (current app and site): shared with the
+     * booking's doctor automatically. true/false: an older app that still shows the box. Not part of
      * the payment attempt (left out of the request hash); a repeat with another choice updates it.
      */
     shareRecord?: boolean;
@@ -248,7 +249,11 @@ export async function createBooking(input: BookingInput, deps: BookingDeps = {})
             // Instant: ties this booking to the request and books its slot, unless another attempt is live.
             if (instant && !(await claimInstantSlot(tx, instant.id, slot.id, created.id, now))) throw new DoctorError(409, SLOT_TAKEN);
             await claimAttachments(tx, input.userId, created.id, input.attachmentIds ?? [], now);
-            if (input.shareRecord) await writeRecordSharing(tx, created.id, input.userId, true, input.shareMeta ?? {}, now);
+            // Shared with the booking's doctor unless an older app that still shows the tick sent "no".
+            if (input.shareRecord !== false) {
+                const meta = input.shareRecord === undefined ? { ...input.shareMeta, version: AUTO_RECORD_SHARE_VERSION } : (input.shareMeta ?? {});
+                await writeRecordSharing(tx, created.id, input.userId, true, meta, now);
+            }
             if (promo) await recordPromoUse(tx, input.userId, promo.promoCodeId, created.id);
             if (walletPaise === 0) {
                 if (cardDuePaise(created) > 0) return created;

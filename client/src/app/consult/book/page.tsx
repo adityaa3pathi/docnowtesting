@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { CheckCircle2, FolderHeart, Lock, ChevronLeft, Users, Wallet } from 'lucide-react';
+import { CheckCircle2, Lock, ChevronLeft, Users, Wallet } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAuthGate } from '@/contexts/AuthGateContext';
@@ -10,7 +10,7 @@ import { consult, errorMessage, errorStatus } from '@/lib/consult/api';
 import { attemptKey, forgetAttemptKey } from '@/lib/consult/idempotency';
 import { loadSavedBooking, mapCreateError, saveBooking } from '@/lib/consult/bookingFlow';
 import { formatPaise } from '@/lib/consult/format';
-import { recordShareText } from '@/lib/consult/consent';
+import { autoShareNotice } from '@/lib/consult/consent';
 import { consultPrice, priceLines, walletRupeesToPaise } from '@/lib/consult/price';
 import { PromoBox } from '@/components/consult/PromoBox';
 import { serverNow } from '@/lib/consult/time';
@@ -62,13 +62,7 @@ function BookPage() {
     const [walletBalancePaise, setWalletBalancePaise] = useState<number | null>(null);
     const [useWallet, setUseWallet] = useState(false);
     const [promo, setPromo] = useState<ConsultPromoQuote | null>(null);
-    // "Let the doctor see my health record": unticked until the patient ticks it (DPDP Act consent).
-    const [shareRecord, setShareRecord] = useState(false);
-    /** Another person: their record needs its own yes, so the box goes back to unticked. */
-    const choosePerson = (id: string) => {
-        if (id !== personId) setShareRecord(false);
-        setPersonId(id);
-    };
+    const choosePerson = (id: string) => setPersonId(id);
 
     const loadWallet = useCallback(async () => {
         try {
@@ -161,7 +155,6 @@ function BookPage() {
                 ...(withWallet ? { useWallet: true, expectedWalletPaise: shown.walletPaise } : {}),
                 ...(withPromo ? { promoCode: withPromo.code, expectedDiscountPaise: shown.discountPaise } : {}),
                 ...(free ? { followUpOf: free.followUpOf } : {}),
-                shareRecord,
             });
             saveBooking({ id: res.consultationId, slotId: slot.id, patientId: personId });
             // A free follow-up is final at once: a later free booking (after a cancel) needs a fresh key.
@@ -369,23 +362,9 @@ function BookPage() {
                     const chosen = people.find((p) => p.id === personId);
                     if (!chosen) return null;
                     return (
-                        <Card className="mt-6 p-4" aria-label="Share health record">
-                            <label className="flex cursor-pointer items-start gap-3">
-                                <input
-                                    type="checkbox"
-                                    className="mt-1 h-5 w-5 shrink-0 accent-[var(--color-primary)]"
-                                    checked={shareRecord}
-                                    onChange={(e) => setShareRecord(e.target.checked)}
-                                />
-                                <span className="min-w-0">
-                                    <span className="flex items-center gap-2 font-semibold text-ink">
-                                        <FolderHeart className="h-4 w-4 text-ink-subtle" aria-hidden /> Share {isSelfPerson(chosen) ? 'my' : `${chosen.name}'s`} health record with the doctor
-                                    </span>
-                                    <span className="mt-0.5 block text-sm text-ink-muted">{recordShareText(doctor.displayName, isSelfPerson(chosen) ? undefined : chosen.name)}</span>
-                                    <span className="mt-1 block text-xs text-ink-subtle">Optional. Without it the doctor sees only the details on this booking. Add old reports in Profile → Medical records.</span>
-                                </span>
-                            </label>
-                        </Card>
+                        <p className="mt-4 text-xs text-ink-subtle" data-testid="auto-share-notice">
+                            {autoShareNotice(isSelfPerson(chosen) ? undefined : chosen.name)}
+                        </p>
                     );
                 })()}
 

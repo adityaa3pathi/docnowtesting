@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronLeft, FolderHeart, Languages, Lock, PhoneCall, Users, Wallet } from 'lucide-react';
+import { ChevronLeft, Languages, Lock, PhoneCall, Users, Wallet } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAuthGate } from '@/contexts/AuthGateContext';
@@ -10,7 +10,7 @@ import { consult, errorMessage, errorStatus, instant } from '@/lib/consult/api';
 import { attemptKey, forgetAttemptKey } from '@/lib/consult/idempotency';
 import { formatCountdown, mapCreateError, saveBooking } from '@/lib/consult/bookingFlow';
 import { formatPaise } from '@/lib/consult/format';
-import { recordShareText } from '@/lib/consult/consent';
+import { autoShareNotice } from '@/lib/consult/consent';
 import { consultPrice, priceLines, walletRupeesToPaise } from '@/lib/consult/price';
 import { serverNow } from '@/lib/consult/time';
 import {
@@ -67,7 +67,6 @@ export default function ConsultNowPage() {
     const [people, setPeople] = useState<BookPerson[] | null>(null);
     const [personId, setPersonId] = useState('');
     const [reason, setReason] = useState('');
-    const [shareRecord, setShareRecord] = useState(false);
     const [skippedAllergies, setSkippedAllergies] = useState<string[]>([]);
     const [allergyDraft, setAllergyDraft] = useState(false);
     const [addOpen, setAddOpen] = useState(false);
@@ -164,7 +163,7 @@ export default function ConsultNowPage() {
         setBusy(true);
         setProblem(null);
         try {
-            setRequest(await instant.start({ patientId: personId, reason: text, shareRecord }));
+            setRequest(await instant.start({ patientId: personId, reason: text }));
             setPromo(null);
             setUseWallet(false);
         } catch (e) {
@@ -206,7 +205,6 @@ export default function ConsultNowPage() {
                 instantRequestId: request.id,
                 ...(withWallet ? { useWallet: true, expectedWalletPaise: shown.walletPaise } : {}),
                 ...(promo ? { promoCode: promo.code, expectedDiscountPaise: shown.discountPaise } : {}),
-                shareRecord: request.shareRecord,
             });
             saveBooking({ id: res.consultationId, slotId: request.slotId, patientId });
             router.push(res.status === 'CONFIRMED' ? `/consult/booking/${res.consultationId}` : `/consult/booking/${res.consultationId}?pay=1`);
@@ -269,7 +267,7 @@ export default function ConsultNowPage() {
                             <h2 className="mb-4 flex items-center gap-2 text-lg font-bold text-ink">
                                 <Users className="h-5 w-5 text-ink-subtle" aria-hidden /> Who is it for?
                             </h2>
-                            <PersonPicker people={people} value={personId} onChange={(id) => { if (id !== personId) setShareRecord(false); setPersonId(id); }} onAdd={() => setAddOpen(true)} />
+                            <PersonPicker people={people} value={personId} onChange={(id) => setPersonId(id)} onAdd={() => setAddOpen(true)} />
                         </Card>
 
                         <Card className="mt-6 p-6">
@@ -304,18 +302,9 @@ export default function ConsultNowPage() {
                         )}
 
                         {chosen && (
-                            <Card className="mt-6 p-4" aria-label="Share health record">
-                                <label className="flex cursor-pointer items-start gap-3">
-                                    <input type="checkbox" className="mt-1 h-5 w-5 shrink-0 accent-[var(--color-primary)]" checked={shareRecord} onChange={(e) => setShareRecord(e.target.checked)} />
-                                    <span className="min-w-0">
-                                        <span className="flex items-center gap-2 font-semibold text-ink">
-                                            <FolderHeart className="h-4 w-4 text-ink-subtle" aria-hidden /> Share {isSelfPerson(chosen) ? 'my' : `${chosen.name}'s`} health record with the doctor
-                                        </span>
-                                        <span className="mt-0.5 block text-sm text-ink-muted">{recordShareText('the doctor who accepts', isSelfPerson(chosen) ? undefined : chosen.name)}</span>
-                                        <span className="mt-1 block text-xs text-ink-subtle">Optional. Without it the doctor sees only what you write here.</span>
-                                    </span>
-                                </label>
-                            </Card>
+                            <p className="mt-4 text-xs text-ink-subtle" data-testid="auto-share-notice">
+                                {autoShareNotice(isSelfPerson(chosen) ? undefined : chosen.name)}
+                            </p>
                         )}
 
                         {problem && <Notice tone="danger" className="mt-6">{problem}</Notice>}
@@ -445,7 +434,6 @@ export default function ConsultNowPage() {
                     onOpenChange={setAddOpen}
                     onMemberAdded={(p) => {
                         setPeople((cur) => sortPeople([...(cur ?? []), p as BookPerson]));
-                        setShareRecord(false);
                         setPersonId(p.id);
                     }}
                 />

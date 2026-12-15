@@ -31,7 +31,13 @@ export const RECORD_SHARE_VERSION = 'record-share-v2';
  * P8). A consent sent without a version is stored as v1: it cannot be assumed to cover vitals.
  */
 export const LEGACY_RECORD_SHARE_VERSION = 'record-share-v1';
-export const VITALS_SHARE_VERSIONS: readonly string[] = ['record-share-v2'];
+/**
+ * Owner, 2026-12-15: sharing is no longer a choice on the booking screen. Every booking shares the
+ * person's record with its doctor, and the screen says so in one line. Stored under this version so
+ * the record shows which bookings were shared that way.
+ */
+export const AUTO_RECORD_SHARE_VERSION = 'record-share-auto-v1';
+export const VITALS_SHARE_VERSIONS: readonly string[] = ['record-share-v2', AUTO_RECORD_SHARE_VERSION];
 export const RECORD_ACCESS_DAYS = 7;
 export const RECORD_ACCESS_MS = RECORD_ACCESS_DAYS * 24 * 3_600_000;
 export const MAX_DOCUMENTS_PER_PERSON = 50;
