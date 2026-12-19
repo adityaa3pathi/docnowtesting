@@ -49,6 +49,32 @@ async def load_turn_state(db, conversation_id: str, settings) -> tuple[list[dict
     return history, _pending_action(messages)
 
 
+EPHEMERAL = "ephemeral"
+# Shown to the person by both clients, which then start a new conversation on the next send.
+CONVERSATION_NOT_FOUND = "This chat is no longer available. Send your message again to start a new one."
+
+
+async def resolve_conversation(db, requested: str | None, user_id: str | None) -> str:
+    """The conversation this turn writes to, or 404 when the caller may not use the requested one.
+
+    A conversation id that belongs to someone else, or one sent without a signed-in user, is refused
+    with the same 404 as an id that does not exist, so the answer never tells whether it exists. The
+    app and the website both forget their stored id on a 404 and start afresh on the next message.
+    "ephemeral" (what a signed-out chat is called) means no conversation.
+    """
+    if requested == EPHEMERAL:
+        requested = None
+    if requested:
+        if not user_id or not await db.get_conversation(requested, user_id):
+            logger.warning("Refused conversation %s for %s", requested, "user " + user_id if user_id else "a signed-out caller")
+            raise HTTPException(status_code=404, detail=CONVERSATION_NOT_FOUND)
+        return requested
+    if user_id:
+        return await db.create_conversation(user_id)
+    # Signed out, no conversation: answered but never stored.
+    return EPHEMERAL
+
+
 @dataclass
 class _Turn:
     """An accepted chat turn: who is asking, in which conversation, and what came before."""
@@ -83,25 +109,9 @@ async def _open_turn(request: Request, body: ChatRequest, db, settings) -> _Turn
     user_id = await get_current_user(request, settings, db)
     access_token = get_access_token(request)
 
-    if not user_id:
-        # Allow unauthenticated users for catalog-only queries
-        # Create a temporary conversation ID
-        user_id = None
-
-    # 2. Conversation management
-    conversation_id = body.conversation_id
-    if conversation_id and user_id:
-        # Verify ownership
-        conv = await db.get_conversation(conversation_id, user_id)
-        if not conv:
-            logger.warning("Conversation %s not found for user %s; creating fresh conversation", conversation_id, user_id)
-            conversation_id = await db.create_conversation(user_id)
-    elif user_id:
-        # Create new conversation
-        conversation_id = await db.create_conversation(user_id)
-    else:
-        # Unauthenticated — use ephemeral conversation
-        conversation_id = "ephemeral"
+    # 2. Conversation management. Only the signed-in owner may continue a stored conversation
+    #    (SupportConversation."userId"); signed-out visitors never own one, as their chats are not stored.
+    conversation_id = await resolve_conversation(db, body.conversation_id, user_id)
 
     # 3. Load conversation history
     history = []

@@ -25,15 +25,11 @@ if (!JWT_SECRET) {
     throw new Error('JWT_SECRET is not defined in environment variables');
 }
 const MAX_OTP_ATTEMPTS = 5;
-// Matches the 10s resend in the sign-in box; authRateLimiter still caps sends at 5 per 15 min.
+// Matches the 10s resend in the sign-in box; sendOtpLimits still cap sends at 5 per 15 min.
 const RESEND_COOLDOWN_SECONDS = 10;
 
-import { rateLimiter } from '../middleware/rateLimiter';
-// 5 requests per 15 minutes for OTP endpoints
-const authRateLimiter = rateLimiter(5, 15 * 60, 'auth_otp');
-const verifyRateLimiter = rateLimiter(10, 15 * 60, 'auth_verify_otp');
-// Password guessing had no limit at all while every OTP route did.
-const passwordRateLimiter = rateLimiter(10, 15 * 60, 'auth_password');
+// Per IP and per mobile number; see middleware/authRateLimits.
+import { passwordLimits, sendOtpLimits, verifyOtpLimits } from '../middleware/authRateLimits';
 
 // A blocked (blacklisted) account gets one clear answer on every sign-in route, and no OTP is sent.
 // Deleted accounts are blocked too, but their mobile is replaced, so their number reads as "no account".
@@ -43,7 +39,7 @@ const refuseBlocked = (res: Response) => res.status(403).json({ error: ACCOUNT_B
 // --- SIGNUP FLOW ---
 
 // POST /api/auth/signup/send-otp
-router.post('/signup/send-otp', authRateLimiter, async (req: Request, res: Response) => {
+router.post('/signup/send-otp', ...sendOtpLimits, async (req: Request, res: Response) => {
     try {
         const { mobile, email } = req.body;
 
@@ -74,7 +70,7 @@ router.post('/signup/send-otp', authRateLimiter, async (req: Request, res: Respo
 });
 
 // POST /api/auth/signup/verify
-router.post('/signup/verify', verifyRateLimiter, async (req: Request, res: Response) => {
+router.post('/signup/verify', ...verifyOtpLimits, async (req: Request, res: Response) => {
     try {
         const { mobile, code, password, age, name, email, gender, referralCode: appliedCode, telemedicineConsent } = req.body;
 
@@ -171,7 +167,7 @@ router.post('/signup/verify', verifyRateLimiter, async (req: Request, res: Respo
 // --- LOGIN FLOW ---
 
 // POST /api/auth/login/password
-router.post('/login/password', passwordRateLimiter, async (req: Request, res: Response) => {
+router.post('/login/password', ...passwordLimits, async (req: Request, res: Response) => {
     try {
         const { mobile, password } = req.body;
 
@@ -201,7 +197,7 @@ router.post('/login/password', passwordRateLimiter, async (req: Request, res: Re
 });
 
 // POST /api/auth/login/send-otp
-router.post('/login/send-otp', authRateLimiter, async (req: Request, res: Response) => {
+router.post('/login/send-otp', ...sendOtpLimits, async (req: Request, res: Response) => {
     try {
         const { mobile } = req.body;
         if (!mobile || !isValidMobile(mobile)) return res.status(400).json({ error: 'Valid 10-digit mobile number required' });
@@ -220,7 +216,7 @@ router.post('/login/send-otp', authRateLimiter, async (req: Request, res: Respon
 });
 
 // POST /api/auth/login/verify-otp
-router.post('/login/verify-otp', verifyRateLimiter, async (req: Request, res: Response) => {
+router.post('/login/verify-otp', ...verifyOtpLimits, async (req: Request, res: Response) => {
     try {
         const { mobile, code } = req.body;
 
@@ -256,7 +252,7 @@ router.post('/login/verify-otp', verifyRateLimiter, async (req: Request, res: Re
 // --- FORGOT PASSWORD FLOW ---
 
 // POST /api/auth/forgot-password/send-otp
-router.post('/forgot-password/send-otp', authRateLimiter, async (req: Request, res: Response) => {
+router.post('/forgot-password/send-otp', ...sendOtpLimits, async (req: Request, res: Response) => {
     try {
         const { mobile } = req.body;
 
@@ -290,7 +286,7 @@ router.post('/forgot-password/send-otp', authRateLimiter, async (req: Request, r
 });
 
 // POST /api/auth/forgot-password/verify-reset
-router.post('/forgot-password/verify-reset', verifyRateLimiter, async (req: Request, res: Response) => {
+router.post('/forgot-password/verify-reset', ...verifyOtpLimits, async (req: Request, res: Response) => {
     try {
         const { mobile, code, newPassword } = req.body;
 
