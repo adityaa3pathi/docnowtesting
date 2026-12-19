@@ -7,7 +7,10 @@ import {
     Wallet, ChevronRight, AlertCircle, CheckCircle2, User,
     UserPlus, Check, Sparkles, Clock, ArrowLeft
 } from 'lucide-react';
+import * as Sentry from '@sentry/nextjs';
 import api from '@/lib/api';
+import { checkoutErrorCode, sendWithCheckoutKey } from '@/lib/checkout/attempt';
+import { campScope, forgetCheckoutKeys, keyForCheckout } from '@/lib/checkout/browser';
 import { useAuth } from '@/contexts/AuthContext';
 import toast from 'react-hot-toast';
 import { StickyBottomBar } from '@/components/layout/StickyBottomBar';
@@ -50,6 +53,8 @@ interface CheckoutResponse {
     currency: string;
     keyId: string;
     status?: string;
+    /** Set when the server answered with the booking this key already made. */
+    idempotent?: boolean;
 }
 
 // ── Helpers ──────────────────────────────────────────
@@ -237,8 +242,6 @@ export default function CampRegistrationPage() {
         });
     };
 
-    // One key per registration attempt: a retry or double click returns the same booking.
-    const checkoutKey = useRef<{ key: string; for: string } | null>(null);
     const checkingOut = useRef(false);
 
     // Handle checkout
@@ -253,28 +256,57 @@ export default function CampRegistrationPage() {
             return;
         }
 
-        // A changed person, promo or wallet choice is a new order, so it gets a new key.
-        const choice = [campId, selectedPatientId, promoApplied ? promoCode.trim() : '', useWallet].join('|');
-        if (checkoutKey.current?.for !== choice) {
-            checkoutKey.current = { key: crypto.randomUUID(), for: choice };
-        }
+        // One key per registration, kept in sessionStorage: a double click, or a retry after a
+        // reload mid-payment, gets the same booking back. A changed person, promo or wallet choice
+        // is a new order with a new key. The date of birth is not part of it (the server leaves it
+        // out of its hash too), so correcting it on a retry keeps the booking.
+        const scope = campScope(campId);
+        const forgetKeys = () => forgetCheckoutKeys(scope);
+        const promo = promoApplied ? promoCode.trim() : undefined;
+        const order = { patientId: selectedPatientId, promoCode: promo, useWallet };
+        /**
+         * Where a paid registration goes, from verify's answer or a replay's status (the server
+         * uses the same words for both). Only a confirmed booking is "confirmed", as in the lab
+         * checkout. Confirmed or refunded forgets the camp's keys. A pending replay keeps them, so
+         * another retry still gets this booking back rather than a second payment.
+         */
+        const settlePaid = (outcome: string | undefined, { forgetPending }: { forgetPending: boolean }) => {
+            const confirmed = outcome === 'confirmed' || outcome === 'already_confirmed';
+            const refunded = outcome === 'refunded_due_to_partner_error';
+            if (confirmed || refunded || forgetPending) forgetKeys();
+            if (confirmed) {
+                toast.success('Registration confirmed!');
+            } else if (refunded) {
+                toast.error('We could not register you with the lab, so your payment is being refunded.', { duration: 8000 });
+            } else {
+                toast.success('Payment received. We are confirming your registration; check My Bookings shortly.', { duration: 8000 });
+            }
+            router.push('/profile?tab=bookings');
+        };
         checkingOut.current = true;
         setIsCheckingOut(true);
         try {
-            const checkoutRes = await api.post('/camps/checkout', {
-                campId,
-                patientId: selectedPatientId,
-                dob,
-                promoCode: promoApplied ? promoCode.trim() : undefined,
-                useWallet,
-            }, { headers: { 'x-idempotency-key': checkoutKey.current.key } });
+            const checkoutRes = await sendWithCheckoutKey(
+                () => keyForCheckout(scope, order),
+                forgetKeys,
+                (key) => api.post('/camps/checkout', {
+                    campId,
+                    patientId: selectedPatientId,
+                    dob,
+                    promoCode: promo,
+                    useWallet,
+                }, { headers: { 'x-idempotency-key': key } }),
+            );
 
             const data: CheckoutResponse = checkoutRes.data;
 
-            // If fully covered by wallet/promo, no payment needed
-            if (data.status === 'confirmed' || data.amount === 0) {
-                toast.success('Registration confirmed!');
-                router.push('/profile?tab=bookings');
+            // A reply with a status, or nothing to pay, is already settled; treat it as verify's
+            // answer and never open checkout, which would ask for the money twice. That is a replay
+            // of a paid registration (a retry, or a reload between paying and verify), or a first
+            // reply that needed no payment (wallet or promo covered it). Pending keeps the key, so
+            // another try gets this registration back instead of making a second one.
+            if (data.status || data.amount === 0) {
+                settlePaid(data.status, { forgetPending: false });
                 return;
             }
 
@@ -299,16 +331,10 @@ export default function CampRegistrationPage() {
                             razorpay_payment_id: response.razorpay_payment_id,
                             razorpay_signature: response.razorpay_signature,
                         });
-                        // Same contract as the lab checkout: only a confirmed booking is "confirmed".
-                        const verified = verifyRes.data?.status;
-                        if (verified === 'confirmed' || verified === 'already_confirmed') {
-                            toast.success('Registration confirmed!');
-                        } else if (verified === 'refunded_due_to_partner_error') {
-                            toast.error('We could not register you with the lab, so your payment is being refunded.', { duration: 8000 });
-                        } else {
-                            toast.success('Payment received. We are confirming your registration; check My Bookings shortly.', { duration: 8000 });
-                        }
-                        router.push('/profile?tab=bookings');
+                        // Paid: confirmed, refunded after the lab failed it, or still being placed.
+                        // The next registration is a new order, pending included: the person is
+                        // sent to My Bookings, where this one shows.
+                        settlePaid(verifyRes.data?.status, { forgetPending: true });
                     } catch (verifyError: any) {
                         // A failed verify says nothing about the payment itself.
                         console.error('Payment verification error:', verifyError);
@@ -340,7 +366,20 @@ export default function CampRegistrationPage() {
             rzp.open();
         } catch (error: any) {
             console.error('Checkout error:', error);
-            toast.error(error.response?.data?.error || 'Failed to initiate checkout. Please try again.');
+            const code = checkoutErrorCode(error);
+            if (code === 'INVALID_IDEMPOTENCY_KEY') {
+                // We made a key the server refuses: our bug. Drop it so the next try makes a new one.
+                Sentry.captureException(error);
+                forgetKeys();
+                toast.error('Failed to initiate checkout. Please try again.');
+            } else if (code === 'IDEMPOTENCY_IN_PROGRESS') {
+                // The first request is still creating its order: keep the key, so the next try
+                // gets that booking instead of making a second one.
+                toast.error(error.response?.data?.error || 'Your registration is still being set up. Please try again in a moment.');
+            } else {
+                // ENDED and REUSED were retried once with a fresh key already; a second refusal lands here.
+                toast.error(error.response?.data?.error || 'Failed to initiate checkout. Please try again.');
+            }
             checkingOut.current = false;
             setIsCheckingOut(false);
         }
