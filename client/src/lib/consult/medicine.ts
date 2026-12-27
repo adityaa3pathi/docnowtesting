@@ -22,13 +22,19 @@ export function doseTimesLabel(times: readonly string[] | undefined): string {
     return `${pattern} (${set.map((t) => t.label.toLowerCase()).join(', ')})`;
 }
 
-/** Heading ("Paracetamol 650 mg") and plan parts in reading order; works for old prescriptions too. */
+/**
+ * Heading ("Paracetamol 650 mg", or "Telmisartan 40 mg OR Olmesartan 20 mg") and plan parts in reading
+ * order; works for old prescriptions too. `choice` is set only for an either/or pair.
+ */
 export function medicineParts(m: Partial<Medicine> & { name: string }) {
     const clean = (v: string | undefined | null) => v?.trim() ?? '';
     const food = FOOD_TIMINGS.find((f) => f.value === m.foodTiming)?.label ?? '';
     const duration = m.durationDays ? `${m.durationDays} ${m.durationDays === 1 ? 'day' : 'days'}` : clean(m.duration);
+    const label = (x: { name: string; strength?: string }) => [clean(x.name), clean(x.strength)].filter(Boolean).join(' ');
+    const other = m.alternative ? label(m.alternative) : '';
     return {
-        title: [clean(m.name), clean(m.strength)].filter(Boolean).join(' '),
+        title: [label(m), other].filter(Boolean).join(' OR '),
+        choice: other ? 'Take only one of these, not both' : '',
         plan: [clean(m.dose), doseTimesLabel(m.doseTimes), clean(m.frequency), food, duration].filter(Boolean),
         instructions: clean(m.instructions),
     };

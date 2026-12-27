@@ -21,6 +21,7 @@ export function PrescriptionView({ prescription }: { prescription: Prescription 
                             return (
                                 <li key={i} className="rounded-xl bg-primary-soft px-3 py-2">
                                     <p className="font-semibold text-ink">{parts.title}</p>
+                                    {parts.choice && <p className="font-semibold text-primary">{parts.choice}</p>}
                                     {parts.plan.length > 0 && <p className="text-ink">{parts.plan.join(' · ')}</p>}
                                     {parts.instructions && <p className="text-ink-muted">{parts.instructions}</p>}
                                 </li>

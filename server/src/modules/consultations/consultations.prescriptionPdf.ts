@@ -77,6 +77,7 @@ export function renderPrescriptionPdf(p: PrescriptionForPdf): Promise<Buffer> {
         medicines.forEach((m, i) => {
             const parts = medicineParts(m);
             doc.fillColor(TEXT).font('Helvetica-Bold').fontSize(11).text(`${i + 1}. ${parts.title}`, left);
+            if (parts.choice) doc.fillColor(PURPLE).font('Helvetica-Bold').fontSize(10).text(parts.choice, left + 14);
             const plan = [parts.dose, parts.when, parts.food, parts.duration].filter(Boolean).join(' · ');
             if (plan) doc.fillColor(TEXT).font('Helvetica').fontSize(10).text(plan, left + 14);
             if (parts.instructions) doc.fillColor(MUTED).font('Helvetica-Oblique').fontSize(10).text(parts.instructions, left + 14);

@@ -77,3 +77,25 @@ describe('prescription pad: saved medicine sets', () => {
         expect(byLabel('Add set Sugar: Metformin')).not.toBeNull();
     });
 });
+
+describe('prescription pad: either/or medicines', () => {
+    it('issues one medicine with a second salt to choose from', async () => {
+        m.issue.mockResolvedValue({ id: 'p1' });
+        await type($('#rx-0-name') as HTMLInputElement, 'Telmisartan');
+        await click(byLabel('Add another salt to medicine 1'));
+        await type($('#rx-0-alt-name') as HTMLInputElement, 'Olmesartan');
+        await type($('#rx-0-alt-strength') as HTMLInputElement, '20 mg');
+        await click([...host.querySelectorAll('button')].find((b) => b.textContent === 'Issue prescription') ?? null);
+        await click([...document.querySelectorAll('button')].filter((b) => b.textContent === 'Issue prescription').at(-1) ?? null);
+        await flush();
+        expect(m.issue).toHaveBeenCalledWith('c1', expect.objectContaining({
+            medicines: [expect.objectContaining({ name: 'Telmisartan', alternative: { name: 'Olmesartan', strength: '20 mg' } })],
+        }));
+    });
+
+    it('can remove the second salt again', async () => {
+        await click(byLabel('Add another salt to medicine 1'));
+        await click(byLabel('Remove the other salt from medicine 1'));
+        expect($('#rx-0-alt-name')).toBeNull();
+    });
+});

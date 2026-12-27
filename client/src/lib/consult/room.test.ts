@@ -135,3 +135,24 @@ describe('saved medicine sets on the pad', () => {
         expect(ok.ok && ok.medicines.map((m) => m.name)).toEqual(['Telmisartan']);
     });
 });
+
+describe('an either/or medicine', () => {
+    const row = (alternative: { name: string; strength?: string } | null) => ({ ...emptyMedicine(), name: 'Telmisartan', strength: '40 mg', alternative });
+
+    it('sends the second salt trimmed, and nothing when it was left empty', () => {
+        const r = buildPrescription([row({ name: ' Olmesartan ', strength: '20 mg ' })], '', '');
+        expect(r.ok && r.body.medicines[0]!.alternative).toEqual({ name: 'Olmesartan', strength: '20 mg' });
+        const blank = buildPrescription([row({ name: ' ', strength: '' })], '', '');
+        expect(blank.ok && 'alternative' in blank.body.medicines[0]!).toBe(false);
+    });
+    it('refuses a nameless second salt or the same medicine twice, for prescriptions and sets', () => {
+        for (const alt of [{ name: '', strength: '20 mg' }, { name: 'telmisartan', strength: '40 mg' }]) {
+            expect(buildPrescription([row(alt)], '', '').ok).toBe(false);
+            expect(setFromRows([row(alt)]).ok).toBe(false);
+        }
+    });
+    it('does not add a set medicine that is already the "or" choice of a row', () => {
+        const res = addSetToRows([row({ name: 'Olmesartan', strength: '20 mg' })], { medicines: [{ ...emptyMedicine(), name: 'olmesartan' }] });
+        expect(res).toMatchObject({ added: 0, skipped: ['olmesartan'] });
+    });
+});

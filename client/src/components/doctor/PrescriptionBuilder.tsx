@@ -115,6 +115,38 @@ export function PrescriptionBuilder({ consultationId, correcting, onIssued, onCa
                                     onChange={(e) => setRow(i, { dose: e.target.value })} className={fieldCls} />
                             </div>
                         </div>
+                        {row.alternative ? (
+                            <div role="group" aria-label={`Or medicine ${i + 1}`} className="space-y-2 rounded-xl border border-dashed border-primary/40 p-2">
+                                <div className="flex items-center justify-between">
+                                    <p className="text-xs font-bold uppercase tracking-wide text-primary">Or</p>
+                                    <button type="button" aria-label={`Remove the other salt from medicine ${i + 1}`} onClick={() => setRow(i, { alternative: null })}
+                                        className="rounded-lg p-1 text-gray-500 hover:bg-white hover:text-destructive">
+                                        <Trash2 className="h-4 w-4" aria-hidden />
+                                    </button>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label htmlFor={`rx-${i}-alt-name`} className={labelCls}>Other salt</label>
+                                        <input id={`rx-${i}-alt-name`} value={row.alternative.name} placeholder="Medicine name" maxLength={120} list={`alt-suggestions-${i}`}
+                                            onChange={(e) => setRow(i, { alternative: { ...row.alternative, name: e.target.value } })} className={fieldCls} />
+                                        <datalist id={`alt-suggestions-${i}`}>
+                                            {DRUG_SUGGESTIONS.map((d) => <option key={d} value={d} />)}
+                                        </datalist>
+                                    </div>
+                                    <div>
+                                        <label htmlFor={`rx-${i}-alt-strength`} className={labelCls}>Its strength</label>
+                                        <input id={`rx-${i}-alt-strength`} value={row.alternative.strength ?? ''} placeholder="20 mg" maxLength={40}
+                                            onChange={(e) => setRow(i, { alternative: { name: row.alternative?.name ?? '', strength: e.target.value } })} className={fieldCls} />
+                                    </div>
+                                </div>
+                                <p className="text-xs text-muted-foreground">The patient is told to take only one. Dose, timing and days below apply to either.</p>
+                            </div>
+                        ) : (
+                            <button type="button" onClick={() => setRow(i, { alternative: { name: '', strength: '' } })}
+                                aria-label={`Add another salt to medicine ${i + 1}`} className="text-sm font-semibold text-primary hover:underline">
+                                + Or another salt
+                            </button>
+                        )}
                         <fieldset>
                             <legend className={labelCls}>When</legend>
                             <div className="flex flex-wrap gap-1.5">
