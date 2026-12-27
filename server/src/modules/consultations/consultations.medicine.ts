@@ -22,6 +22,8 @@ const FOOD_LABEL: Record<FoodTiming, string> = {
     EMPTY_STOMACH: 'Empty stomach',
 };
 
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 export const medicineSchema = z.object({
     name: z.string().trim().min(1, 'Medicine name is required').max(120),
     /** e.g. "650 mg", "5 ml". */
@@ -38,6 +40,17 @@ export const medicineSchema = z.object({
     /** Old free-text duration ("5 days"); kept so a correction of an old prescription keeps it. */
     duration: z.string().trim().max(60).default(''),
     instructions: z.string().trim().max(200).default(''),
+    /**
+     * An either/or salt: the patient takes this OR the medicine above, never both. It has its own
+     * strength; the dose, times, food and duration are shared. Left out when there is no choice.
+     */
+    alternative: z.object({
+        name: z.string().trim().min(1, 'Name the "or" medicine, or remove it').max(120),
+        strength: z.string().trim().max(40).default(''),
+    }).nullish(),
+}).refine((m) => !m.alternative || !same(m.name, m.alternative.name) || !same(m.strength, m.alternative.strength), {
+    message: 'The "or" medicine must be different from the first one',
+    path: ['alternative'],
 });
 
 /** A medicine as stored: any issued version, old or new. */
@@ -51,6 +64,7 @@ export type StoredMedicine = {
     durationDays?: number | null;
     duration?: string;
     instructions?: string;
+    alternative?: { name: string; strength?: string } | null;
 };
 
 /** ["MORNING", "NIGHT"] → "1-0-1 (morning, night)", the way Indian prescriptions write it. */
@@ -64,12 +78,20 @@ export function doseTimesLabel(times: readonly string[] | undefined): string {
 export const durationLabel = (m: StoredMedicine): string =>
     m.durationDays ? `${m.durationDays} ${m.durationDays === 1 ? 'day' : 'days'}` : (m.duration ?? '');
 
-/** The medicine's heading ("Paracetamol 650 mg") and each part of its plan; empty parts are ''. */
+export const EITHER_OR_NOTE = 'Take only one of these, not both';
+
+/**
+ * The medicine's heading ("Paracetamol 650 mg", or "Telmisartan 40 mg OR Olmesartan 20 mg") and each
+ * part of its plan; empty parts are ''. `choice` tells the patient to take only one of an either/or pair.
+ */
 export function medicineParts(m: StoredMedicine) {
     const food = m.foodTiming && m.foodTiming in FOOD_LABEL ? FOOD_LABEL[m.foodTiming as FoodTiming] : '';
     const clean = (v: string | undefined) => v?.trim() ?? '';
+    const label = (x: { name: string; strength?: string }) => [clean(x.name), clean(x.strength)].filter(Boolean).join(' ');
+    const other = m.alternative ? label(m.alternative) : '';
     return {
-        title: [clean(m.name), clean(m.strength)].filter(Boolean).join(' '),
+        title: [label(m), other].filter(Boolean).join(' OR '),
+        choice: other ? EITHER_OR_NOTE : '',
         dose: clean(m.dose),
         when: [doseTimesLabel(m.doseTimes), clean(m.frequency)].filter(Boolean).join(', '),
         food,

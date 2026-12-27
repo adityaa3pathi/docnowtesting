@@ -43,7 +43,7 @@ describe('medicineParts', () => {
             name: 'Paracetamol', strength: '650 mg', dose: '1 tablet', frequency: '', doseTimes: ['MORNING', 'NIGHT'],
             foodTiming: 'AFTER_FOOD', durationDays: 5, duration: '', instructions: 'Stop if the fever goes',
         })).toEqual({
-            title: 'Paracetamol 650 mg', dose: '1 tablet', when: '1-0-1 (morning, night)', food: 'After food', duration: '5 days',
+            title: 'Paracetamol 650 mg', choice: '', dose: '1 tablet', when: '1-0-1 (morning, night)', food: 'After food', duration: '5 days',
             instructions: 'Stop if the fever goes',
         });
         expect(medicineParts({ name: 'X', durationDays: 1 }).duration).toBe('1 day');
@@ -51,7 +51,7 @@ describe('medicineParts', () => {
 
     it('reads a prescription issued before the structured fields existed', () => {
         expect(medicineParts({ name: 'Azithromycin', dose: '500 mg', frequency: 'Once a day', duration: '3 days', instructions: 'After food' })).toEqual({
-            title: 'Azithromycin', dose: '500 mg', when: 'Once a day', food: '', duration: '3 days', instructions: 'After food',
+            title: 'Azithromycin', choice: '', dose: '500 mg', when: 'Once a day', food: '', duration: '3 days', instructions: 'After food',
         });
     });
 
@@ -66,5 +66,29 @@ describe('dosageSummary with structured medicines', () => {
             .toBe('1. Paracetamol 650 mg: 1-0-1 (सुबह, रात), खाली पेट, 5 दिन');
         expect(dosageSummary([{ name: 'Paracetamol', strength: '650 mg', doseTimes: ['MORNING'], foodTiming: 'BEFORE_FOOD', durationDays: 1 }], 'en'))
             .toBe('1. Paracetamol 650 mg: 1-0-0 (morning), Before food, 1 day');
+    });
+});
+
+describe('an either/or medicine', () => {
+    const either = { name: 'Telmisartan', strength: '40 mg', doseTimes: ['MORNING'], durationDays: 30, alternative: { name: 'Olmesartan', strength: '20 mg' } };
+
+    it('keeps the second salt with its own strength', () => {
+        expect(medicineSchema.parse(either).alternative).toEqual({ name: 'Olmesartan', strength: '20 mg' });
+        expect(medicineSchema.parse({ name: 'X', alternative: null }).alternative).toBeNull();
+    });
+
+    it('refuses a second salt with no name, or the same medicine twice', () => {
+        expect(medicineSchema.safeParse({ ...either, alternative: { name: ' ', strength: '20 mg' } }).success).toBe(false);
+        expect(medicineSchema.safeParse({ ...either, alternative: { name: 'telmisartan', strength: '40 MG' } }).success).toBe(false);
+        expect(medicineSchema.safeParse({ ...either, alternative: { name: 'Telmisartan', strength: '80 mg' } }).success).toBe(true);
+    });
+
+    it('reads as "A OR B" and says to take only one', () => {
+        expect(medicineParts(either)).toMatchObject({ title: 'Telmisartan 40 mg OR Olmesartan 20 mg', choice: 'Take only one of these, not both' });
+    });
+
+    it('says so on WhatsApp in English and Hindi', () => {
+        expect(dosageSummary([either], 'en')).toBe('1. Telmisartan 40 mg OR Olmesartan 20 mg: Take only one of these, not both, 1-0-0 (morning), 30 days');
+        expect(dosageSummary([either], 'hi')).toBe('1. Telmisartan 40 mg या Olmesartan 20 mg: इनमें से सिर्फ़ एक लें, दोनों नहीं, 1-0-0 (सुबह), 30 दिन');
     });
 });

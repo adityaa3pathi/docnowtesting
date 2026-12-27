@@ -8,6 +8,7 @@ export type FamilyLanguage = 'hi' | 'en';
 import { medicineParts, type StoredMedicine } from './consultations.medicine';
 
 const HINDI: [RegExp, string][] = [
+    [/\btake only one of these, not both\b/gi, 'इनमें से सिर्फ़ एक लें, दोनों नहीं'],
     [/\bmorning\b/gi, 'सुबह'],
     [/\bafternoon\b/gi, 'दोपहर'],
     [/\bnight\b/gi, 'रात'],
@@ -36,8 +37,9 @@ export function dosageSummary(medicines: StoredMedicine[], lang: FamilyLanguage)
     let used = 0;
     for (const [i, m] of medicines.entries()) {
         const p = medicineParts(m);
-        const how = [p.dose, p.when, p.food, p.instructions, p.duration].filter(Boolean).map((x) => localizeDosage(x, lang)).join(', ');
-        const line = `${i + 1}. ${p.title}${how ? `: ${how}` : ''}`;
+        const title = lang === 'hi' && p.choice ? p.title.replace(' OR ', ' या ') : p.title;
+        const how = [p.choice, p.dose, p.when, p.food, p.instructions, p.duration].filter(Boolean).map((x) => localizeDosage(x, lang)).join(', ');
+        const line = `${i + 1}. ${title}${how ? `: ${how}` : ''}`;
         if (used + line.length > SUMMARY_MAX) {
             const rest = medicines.length - i;
             lines.push(lang === 'hi' ? `+${rest} और` : `+${rest} more`);

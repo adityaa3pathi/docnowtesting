@@ -31,6 +31,22 @@ export const emptyMedicine = (): Medicine => ({
 
 export const DURATION_DAYS_MAX = 365;
 
+/** The row's "or" salt, trimmed; null when the doctor left it empty. */
+function cleanAlternative(m: Medicine): { name: string; strength: string } | null {
+    const name = (m.alternative?.name ?? '').trim();
+    const strength = (m.alternative?.strength ?? '').trim();
+    return name || strength ? { name, strength } : null;
+}
+
+/** What is wrong with a row's either/or choice, or null. Same rules as the server. */
+function alternativeError(m: Medicine): string | null {
+    const alt = cleanAlternative(m);
+    if (!alt) return null;
+    if (!alt.name) return `${m.name}: name the "or" medicine, or remove it.`;
+    if (sameName(alt.name, m.name) && sameName(alt.strength, m.strength ?? '')) return `${m.name}: the "or" medicine must be different from the first one.`;
+    return null;
+}
+
 /** Splits typed test codes on commas, spaces or new lines, dropping blanks and repeats. */
 export function parseTestCodes(text: string): string[] {
     return [...new Set(text.split(/[\s,]+/).map((c) => c.trim()).filter(Boolean))];
@@ -50,10 +66,13 @@ export function buildPrescription(rows: Medicine[], codesText: string, advice: s
         durationDays: r.durationDays ?? null,
         duration: r.duration.trim(),
         instructions: r.instructions.trim(),
+        ...(cleanAlternative(r) ? { alternative: cleanAlternative(r) } : {}),
     }));
-    const filled = (m: Medicine) => !!(m.name || m.strength || m.dose || m.frequency || m.doseTimes?.length || m.foodTiming || m.durationDays || m.duration || m.instructions);
+    const filled = (m: Medicine) => !!(m.name || m.strength || m.dose || m.frequency || m.doseTimes?.length || m.foodTiming || m.durationDays || m.duration || m.instructions || m.alternative);
     const medicines = trimmed.filter(filled);
     if (medicines.some((m) => !m.name)) return { ok: false, error: 'Each medicine needs a name.' };
+    const badChoice = medicines.map(alternativeError).find(Boolean);
+    if (badChoice) return { ok: false, error: badChoice };
     const badDays = medicines.find((m) => m.durationDays != null && (!Number.isInteger(m.durationDays) || m.durationDays < 1 || m.durationDays > DURATION_DAYS_MAX));
     if (badDays) return { ok: false, error: `${badDays.name}: the duration must be 1 to ${DURATION_DAYS_MAX} days.` };
     if (medicines.length > 20) return { ok: false, error: 'Add at most 20 medicines.' };
@@ -69,8 +88,11 @@ export function buildPrescription(rows: Medicine[], codesText: string, advice: s
 // ── Saved medicine sets ("BP" = three medicines), client 2026-12-15 ──
 
 export const MAX_MEDICINES = 20;
-const isBlank = (m: Medicine) => !(m.name.trim() || (m.strength ?? '').trim() || m.dose.trim() || m.frequency.trim() || m.doseTimes?.length || m.foodTiming || m.durationDays || m.duration.trim() || m.instructions.trim());
+const isBlank = (m: Medicine) => !(m.name.trim() || (m.strength ?? '').trim() || m.dose.trim() || m.frequency.trim() || m.doseTimes?.length || m.foodTiming || m.durationDays || m.duration.trim() || m.instructions.trim() || cleanAlternative(m));
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Whether two rows share a salt, counting both sides of an either/or, so a set never doubles one up. */
+const sharesSalt = (a: Medicine, b: Medicine) =>
+    [a.name, a.alternative?.name].some((x) => !!x && [b.name, b.alternative?.name].some((y) => !!y && sameName(x, y)));
 
 /**
  * Adds a saved set to the pad: empty rows make way for it, a medicine already on the list by name is
@@ -83,7 +105,7 @@ export function addSetToRows(rows: Medicine[], set: { medicines: Medicine[] }) {
     let overLimit = 0;
     const out = [...kept];
     for (const m of set.medicines) {
-        if (out.some((r) => sameName(r.name, m.name))) skipped.push(m.name);
+        if (out.some((r) => sharesSalt(r, m))) skipped.push(m.name);
         else if (out.length >= MAX_MEDICINES) overLimit++;
         else out.push({ ...emptyMedicine(), ...m, doseTimes: [...(m.doseTimes ?? [])] });
     }
@@ -92,9 +114,11 @@ export function addSetToRows(rows: Medicine[], set: { medicines: Medicine[] }) {
 
 /** The pad's filled medicines, as a set would keep them; an error when one has no name. */
 export function setFromRows(rows: Medicine[]): { ok: true; medicines: Medicine[] } | { ok: false; error: string } {
-    const medicines = rows.filter((r) => !isBlank(r)).map((r) => ({ ...r, name: r.name.trim() }));
+    const medicines = rows.filter((r) => !isBlank(r)).map((r) => ({ ...r, name: r.name.trim(), alternative: cleanAlternative(r) }));
     if (!medicines.length) return { ok: false, error: 'Add the medicines first, then save them as a set.' };
     if (medicines.some((m) => !m.name)) return { ok: false, error: 'Each medicine needs a name.' };
+    const badChoice = medicines.map(alternativeError).find(Boolean);
+    if (badChoice) return { ok: false, error: badChoice };
     return { ok: true, medicines };
 }
 

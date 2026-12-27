@@ -10,6 +10,7 @@ import { Layers, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { ConfirmDialog } from '@/components/consult/ConfirmDialog';
 import { doctor as doctorApi, errorMessage } from '@/lib/consult/api';
+import { medicineParts } from '@/lib/consult/medicine';
 import { setFromRows } from '@/lib/consult/room';
 import type { Medicine, MedicineSet } from '@/lib/consult/types';
 
@@ -85,8 +86,8 @@ export function MedicineSets({ rows, onAdd }: Props) {
                             <button
                                 type="button"
                                 onClick={() => onAdd(s)}
-                                title={s.medicines.map((m) => [m.name, m.strength].filter(Boolean).join(' ')).join(', ')}
-                                aria-label={`Add set ${s.name}: ${s.medicines.map((m) => m.name).join(', ')}`}
+                                title={s.medicines.map((m) => medicineParts(m).title).join(', ')}
+                                aria-label={`Add set ${s.name}: ${s.medicines.map((m) => [m.name, m.alternative?.name].filter(Boolean).join(' or ')).join(', ')}`}
                                 className="flex items-center gap-1 px-2.5 py-1.5 text-sm font-semibold text-primary"
                             >
                                 <Plus className="h-3.5 w-3.5" aria-hidden /> {s.name}
